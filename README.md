@@ -190,7 +190,7 @@ To upgrade, back up first, then `docker compose pull && docker compose up -d`. T
 
 ## Known limits
 
-- Rank is (quality weight, custom format score), like Radarr's upgrade logic. Candidates rejected for reasons other than library state (blocklisted, wrong language, below minimum score) are excluded.
+- Rank is (quality, custom format score). Releases of the same quality (for example Bluray-1080p Remux) are one tier, so a PROPER/REPACK does not outrank another release of that quality; the custom format score decides. (Radarr/Sonarr add a small bump to a PROPER/REPACK's quality weight; IndexWatch ignores it.) Candidates rejected for reasons other than library state (blocklisted, wrong language, below minimum score) are excluded.
 - Failed downloads often come from your Usenet provider's retention or completion rather than the indexer.
 - Each check is a full multi-indexer search. Watch your indexers' API limits if you add many check times.
 - If the database can't be read at start (disk full, wrong permissions, damage), IndexWatch refuses to start and says why. It never moves or replaces the file. Free the disk space or fix the permissions and restart.
@@ -206,7 +206,7 @@ The pages use a calm "ledger" style with a light and a dark theme. IndexWatch fo
 
 ## Development
 
-Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## About this project
 

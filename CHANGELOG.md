@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-11-30
+
+### Fixed
+- **A PROPER or REPACK no longer outranks a release of the same quality.** Radarr and Sonarr add a small bump to the quality weight of a revision (for example 1301 to 1302), whatever the "propers and repacks" setting says. IndexWatch ranked on that weight first, so a PROPER with a custom format score of 5 could beat a release of the same quality scoring 1650 and be marked decisive. Releases with the same quality name are now one tier and the custom format score decides. Existing grabs are re-scored automatically, because verdicts are computed from the stored checks.
+- When a grab's check says an indexer won on quality, it now names the two qualities (for example "Bluray-1080p Remux over WEBDL-1080p") instead of "ahead on quality tier".
+
 ## [0.3.0] - 2026-11-30
 
 ### Fixed

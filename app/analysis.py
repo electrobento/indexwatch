@@ -7,16 +7,32 @@ def eligible(rejections, ignorable):
     """A candidate counts if every rejection is just about library state (queue, existing file...)."""
     return all(any(s in r.lower() for s in ignorable) for r in rejections)
 
+def tier_bases(cands):
+    """Lowest quality weight seen for each quality name within one check.
+    Radarr/Sonarr add a small bump to the weight of a PROPER/REPACK (e.g. 1301 -> 1302), whatever the
+    "propers and repacks" setting says. Ranking on the raw weight would let a revision beat a release of the
+    same quality that has a much higher custom format score, so releases of the same quality name share one tier."""
+    base = {}
+    for c in cands:
+        q, w = c.get("quality"), c.get("quality_weight") or 0
+        if q:
+            base[q] = min(base.get(q, w), w)
+    return base
+
+def tier_of(c, base):
+    return base.get(c.get("quality"), c.get("quality_weight") or 0)
+
 def analyze(cands, ignorable=None):
     """Which indexer(s) offered the best-ranked eligible release?
-    Rank = (quality weight, custom format score), matching how Radarr orders upgrades."""
+    Rank = (quality tier, custom format score). A PROPER/REPACK is not a higher tier (see tier_bases)."""
     ignorable = cfg.IGNORABLE if ignorable is None else ignorable
+    base = tier_bases(cands)
     best = {}
     for c in cands:
         rej = json.loads(c["rejections"]) if isinstance(c["rejections"], str) else (c["rejections"] or [])
         if c.get("is_pack") or not eligible(rej, ignorable) or not c.get("indexer"):
             continue  # packs / multi-episode releases are not compared against single episodes
-        rank = (c["quality_weight"] or 0, c["cf_score"] or 0)
+        rank = (tier_of(c, base), c["cf_score"] or 0)
         if c["indexer"] not in best or rank > best[c["indexer"]]["rank"]:
             best[c["indexer"]] = {"rank": rank, "title": c["title"], "quality": c["quality"], "cf": rank[1]}
     if not best:
@@ -25,15 +41,15 @@ def analyze(cands, ignorable=None):
     top_rank = order[0][1]["rank"]
     top = [ix for ix, b in order if b["rank"] == top_rank]
     others = [b for ix, b in order if b["rank"] != top_rank]
-    gap, qgap = None, False
+    gap, qgap, next_quality = None, False, None
     if len(top) == 1 and others:
         nxt = others[0]["rank"]
         if nxt[0] == top_rank[0]:
             gap = top_rank[1] - nxt[1]
         else:
-            qgap = True
+            qgap, next_quality = True, others[0]["quality"]
     return {"best": dict(order), "present": [ix for ix, _ in order], "top": top,
-            "decisive": len(top) == 1, "sole_source": len(best) == 1, "gap_cf": gap, "quality_gap": qgap}
+            "decisive": len(top) == 1, "sole_source": len(best) == 1, "gap_cf": gap, "quality_gap": qgap, "next_quality": next_quality}
 
 def _cands(probe_id):
     return db.rows("SELECT * FROM candidates WHERE probe_id=?", (probe_id,))

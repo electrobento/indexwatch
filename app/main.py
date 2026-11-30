@@ -661,7 +661,9 @@ def grab(request: Request, gid: int):
     g["instance_name"] = store.instance_names().get(g["instance"], g["instance"])
     probes = db.rows("SELECT * FROM probes WHERE grab_id=? ORDER BY due_at", (gid,))
     for p in probes:
-        c = db.rows("SELECT * FROM candidates WHERE probe_id=? ORDER BY quality_weight DESC, cf_score DESC", (p["id"],))
+        c = db.rows("SELECT * FROM candidates WHERE probe_id=?", (p["id"],))
+        base = analysis.tier_bases(c)
+        c.sort(key=lambda x: (analysis.tier_of(x, base), x["cf_score"] or 0), reverse=True)
         for x in c:
             x["rejections"] = json.loads(x["rejections"] or "[]")
             x["eligible"] = not x["is_pack"] and analysis.eligible(x["rejections"], cfg.IGNORABLE)

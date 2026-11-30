@@ -153,7 +153,7 @@ indexers.csv    Per-indexer summary for the same filters (what the dashboard tab
 CONCEPTS
 - Check: a re-search after a grab. The first offset is the "early" check ({early}), the last is the "final" check
   ({final}). Early = what was visible soon after the grab; final = after slower indexers had time to catch up.
-- Ranking: a release is ranked by (quality weight, then custom-format score), as Radarr/Sonarr rank upgrades.
+- Ranking: a release is ranked by (quality tier, then custom-format score). Releases with the same quality name share a tier, so a PROPER/REPACK is not ranked above another release of that quality.
 - Eligible: a candidate counts unless it was rejected for a real reason (blocklisted, wrong language, below minimum
   score...). Rejections that only describe the library (already in queue, existing file, not an upgrade) do not
   disqualify it. Packs (season packs / multi-episode releases) are never compared with single episodes.
@@ -176,7 +176,7 @@ Then two groups of 8 columns, prefixed early_ and final_:
 
 candidates.csv columns
 grab_id; app; instance; check (label of the re-check, e.g. 5m or 24h); check_ran_at_utc; indexer; quality;
-quality_weight (higher = better tier); cf_score; size_gib; age_hours (age of the release when seen); is_pack;
+quality_weight (as reported by Radarr/Sonarr; higher = better tier; includes a small bump for PROPER/REPACK that IndexWatch ignores when ranking); cf_score; size_gib; age_hours (age of the release when seen); is_pack;
 eligible (1/0, as defined above); rejection_classes (| separated categories: library_state, blocklisted, language,
 size, age_or_retention, custom_format_score, quality, other - raw rejection text is deliberately not exported);
 release_key (salted one-way hash of the release name: the same release offered by several indexers shares a key, and
