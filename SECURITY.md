@@ -13,6 +13,8 @@ To use it away from home, connect to your home network with a VPN such as WireGu
 
 Treat the data volume and any backup of it like a password file.
 
+The one exception is **demo mode** (`DEMO_MODE=1`, see [docs/DEMO.md](docs/DEMO.md)). It is built to be public: it holds only invented data and no credentials, is read-only, makes no outside connections and refuses to start next to a real database. Never use it, or expose any IndexWatch, to share your real data.
+
 ## Reporting a vulnerability
 
 Please report problems that matter on a home network (for example a way to read data without the password, or to run code through the app) privately, using GitHub's **Report a vulnerability** button on this repository's Security tab (private vulnerability reporting). Please do not open a public issue for these.

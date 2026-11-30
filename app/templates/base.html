@@ -10,9 +10,10 @@ if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&matchMedia('(prefers-color-sch
 document.documentElement.setAttribute('data-theme',t);})();
 </script>
 <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
-</head><body{% if bare %} class="bare"{% endif %}>
+</head><body{% if bare %} class="bare"{% endif %}{% if demo %} data-demo{% endif %}>
 {% include "_icons.html" %}
 {% set path = request.url.path %}
+{% if demo %}<div class="demo-banner" id="demo-banner" role="note"><p><strong>Demo.</strong> Sample data only. Nothing here is real, and saving is turned off. <a href="https://github.com/electrobento/indexwatch">Get IndexWatch on GitHub</a></p></div>{% endif %}
 {% if not bare %}
 <header class="topbar"><div class="bar">
 <a class="brand" href="/">{{ icon('brand') }}<span>IndexWatch</span></a>
@@ -22,11 +23,11 @@ document.documentElement.setAttribute('data-theme',t);})();
 <a href="/redundancy" {% if path.startswith('/redundancy') %}aria-current="page"{% endif %}>Redundancy</a>
 <a href="/instances" {% if path.startswith('/instances') %}aria-current="page"{% endif %}>Instances</a>
 <a href="/settings" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
-<a href="/export" {% if path.startswith('/export') %}aria-current="page"{% endif %}>Export</a>
+{% if not demo %}<a href="/export" {% if path.startswith('/export') %}aria-current="page"{% endif %}>Export</a>{% endif %}
 </nav>
 <div class="top-actions">
 <button type="button" class="iconbtn" data-theme-toggle aria-label="Switch between light and dark">{{ icon('moon','ic-moon ic20') }}{{ icon('sun','ic-sun ic20') }}</button>
-<form method="post" action="/logout"><button type="submit">{{ icon('logout','ic18') }}<span>Log out</span></button></form>
+{% if not demo %}<form method="post" action="/logout"><button type="submit">{{ icon('logout','ic18') }}<span>Log out</span></button></form>{% endif %}
 </div>
 </div></header>
 {% else %}

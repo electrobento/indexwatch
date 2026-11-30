@@ -1,0 +1,13 @@
+# Try the public demo mode on your own computer: sample data, read-only, no login.
+#   docker compose -f docker-compose.demo.yml up --build     then open http://localhost:8089
+# Never point this at your real data: demo mode refuses to start next to a real database (see docs/DEMO.md).
+services:
+  indexwatch-demo:
+    build: .
+    image: indexwatch:demo
+    environment:
+      DEMO_MODE: "1"
+    ports:
+      - "127.0.0.1:8089:8080"
+    tmpfs:
+      - /data

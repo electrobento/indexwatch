@@ -9,7 +9,7 @@ from markupsafe import Markup
 import hashlib
 import urllib.parse
 import zoneinfo
-from . import analysis, arr as arrmod, auth, config as cfg, db, export, instances, settings, store, worker
+from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, instances, settings, store, worker
 from .arr import Arr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -51,6 +51,7 @@ def icon(name, cls=""):
     return Markup(f'<svg class="{c}" aria-hidden="true" focusable="false"><use href="#i-{name}"/></svg>')
 
 T.env.globals["icon"] = icon
+T.env.globals["demo"] = cfg.DEMO
 logging.Formatter.converter = staticmethod(lambda secs: datetime.fromtimestamp(secs, store.TZ).timetuple())  # local log times
 CLIENTS = {}  # slot ("radarr", "radarr2", "sonarr3"...) -> Arr
 
@@ -70,6 +71,18 @@ def reload_clients(sync=True):
 
 @asynccontextmanager
 async def lifespan(app):
+    if cfg.DEMO:
+        # Sample data only: no environment import, no Radarr/Sonarr clients, no worker. See app/demo.py.
+        demo.prepare()
+        db.init()
+        demo.seed()
+        settings.apply()
+        demo.start_reset()
+        log.info("DEMO MODE: sample data only, read-only, no login, no outside connections")
+        yield
+        worker.stop.set()
+        db.checkpoint()
+        return
     db.init()
     note = settings.bootstrap_from_env()
     if note:
@@ -99,8 +112,35 @@ app.mount("/static", _Static(directory=STATIC_DIR), name="static")
 def _is_api(path):
     return path.startswith("/api/") or path.startswith("/export/")
 
+DEMO_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+async def _demo_gate(request: Request, call_next):
+    """The public demo: look but don't touch. Only GET/HEAD get through, and the parts that only make sense on a real
+    installation (webhooks, setup, login, the guide, exports) are closed."""
+    path = request.url.path
+    if path.startswith("/webhook/"):
+        return JSONResponse({"error": "webhooks are turned off in the demo"}, status_code=404)
+    if request.method not in ("GET", "HEAD"):
+        if _is_api(path):
+            return JSONResponse({"error": "read-only demo"}, status_code=403)
+        r = T.TemplateResponse(request, "demo_blocked.html", {"bare": True}, status_code=403)
+    elif path.startswith("/export/"):
+        r = JSONResponse({"error": "exports are turned off in the demo"}, status_code=404)
+    elif path in ("/setup", "/login", "/export", "/wizard") or path.startswith("/wizard/"):
+        r = RedirectResponse("/", status_code=303)
+    else:
+        r = await call_next(request)
+    r.headers["Content-Security-Policy"] = DEMO_CSP
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    return r
+
 @app.middleware("http")
 async def gate(request: Request, call_next):
+    if cfg.DEMO:
+        return await _demo_gate(request, call_next)
     path = request.url.path
     if path == "/health" or path.startswith("/webhook/") or path.startswith("/static/"):   # static files are the look of the page, nothing private
         return await call_next(request)
@@ -486,7 +526,7 @@ def index(request: Request, days: int = 90, source: str = "all", instance: str =
     names = store.client_names()
     return T.TemplateResponse(request, "index.html", {"r": analysis.build_report(days, source, instance), "days": days,
                                                       "source": source, "instance": instance, "names": names,
-                                                      "n_instances": len(CLIENTS)})
+                                                      "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS)})
 
 GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "indexer": "g.indexer COLLATE NOCASE",
               "score": "g.cf_score", "outcome": "g.outcome"}

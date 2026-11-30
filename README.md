@@ -183,13 +183,17 @@ To upgrade, back up first, then `docker compose pull && docker compose up -d`. T
 - If the database can't be read at start (disk full, wrong permissions, damage), IndexWatch refuses to start and says why. It never moves or replaces the file. Free the disk space or fix the permissions and restart.
 - One shared dashboard password, no usernames and no HTTPS of its own: internal use only (see above).
 
+## Demo mode
+
+`DEMO_MODE=1` runs IndexWatch with invented sample data, read-only and without a login, so you can show the interface on a public page without exposing anything real. It is for a separate deployment only and refuses to start next to a real database. See [docs/DEMO.md](docs/DEMO.md), including how to host it on Google Cloud Run.
+
 ## Look and feel
 
 The pages use a calm "ledger" style with a light and a dark theme. IndexWatch follows your browser or system setting; the moon/sun button in the top bar switches it, and the choice is remembered in that browser. Everything is self-contained: the fonts and icons are bundled and no page loads anything from the internet.
 
 ## Development
 
-Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## About this project
 

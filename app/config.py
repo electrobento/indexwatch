@@ -30,6 +30,9 @@ def env_instances():
 # setup (see settings.bootstrap_from_env). After that the values below are overwritten at startup by settings.apply().
 WEBHOOK_TOKEN = os.environ.get("WEBHOOK_TOKEN", "")
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
+# Public demo: fake data, read-only, no login, no outside connections. Meant only for a separate public deployment.
+DEMO = os.environ.get("DEMO_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+DEMO_RESET_HOURS = float(os.environ.get("DEMO_RESET_HOURS", "12") or 12)
 OFFSETS = [(o.strip(), _dur(o)) for o in os.environ.get("PROBE_OFFSETS", "5m,24h").split(",") if o.strip()]
 SYNC_MINUTES = float(os.environ.get("SYNC_MINUTES", "5"))
 SYNC_LOOKBACK_DAYS = int(os.environ.get("SYNC_LOOKBACK_DAYS", "14"))

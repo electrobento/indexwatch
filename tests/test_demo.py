@@ -1,0 +1,149 @@
+"""Demo mode (DEMO_MODE=1): sample data, read-only, no login, nothing outside, and it can never run on real data."""
+import os, sys, tempfile, subprocess, time, socket, glob, hashlib, sqlite3, json
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+ok = []
+def check(c, msg):
+    ok.append(bool(c)); print(("PASS " if c else "FAIL ") + msg)
+import httpx
+os.environ["DATA_DIR"] = tempfile.mkdtemp()
+from app import demo, db, config as cfg, arr, worker
+
+def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+def free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+def start(data_dir, extra=None):
+    port = free_port(); log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
+    env.update({"DATA_DIR": data_dir, "DEMO_MODE": "1", **(extra or {})})
+    p = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                         cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    return p, port, log
+def wait_up(p, port):
+    for _ in range(60):
+        if p.poll() is not None: return False
+        try: httpx.get(f"http://127.0.0.1:{port}/health"); return True
+        except Exception: time.sleep(0.25)
+    return False
+
+# ---------- it refuses to run next to real data or credentials (in-process)
+cfg.DATA_DIR = d = tempfile.mkdtemp(); p = os.path.join(d, "indexwatch.db")
+db.init(); db._conn.execute("INSERT INTO settings(k,v) VALUES('password_hash','x')"); db._conn.commit(); db._conn.close()
+before, names = sha(p), sorted(os.listdir(d))
+try: demo.prepare(); refused = False
+except demo.DemoRefused as e: refused = True; msg = str(e)
+check(refused and "real IndexWatch database" in msg, "a real database in the data folder makes demo mode refuse")
+check(sha(p) == before and sorted(os.listdir(d)) == names, "...and the real database is left exactly as it was (not changed, moved or deleted)")
+
+cfg.DATA_DIR = d = tempfile.mkdtemp(); p = os.path.join(d, "indexwatch.db"); open(p, "wb").write(b"garbage" * 200); before = sha(p)
+try: demo.prepare(); refused = False
+except demo.DemoRefused: refused = True
+check(refused and sha(p) == before, "an unreadable file is refused and left alone")
+
+cfg.DATA_DIR = d = tempfile.mkdtemp()
+os.environ["RADARR_API_KEY"] = "abc"
+try: demo.prepare(); refused = False
+except demo.DemoRefused as e: refused = True; msg = str(e)
+finally: del os.environ["RADARR_API_KEY"]
+check(refused and "credentials" in msg, "Radarr/Sonarr credentials in the environment make demo mode refuse")
+
+cfg.DATA_DIR = d = tempfile.mkdtemp(); p = os.path.join(d, "indexwatch.db"); open(p, "wb").close()
+demo.prepare(); check(not os.path.exists(p), "an empty file is cleared, nothing else")
+db.init(); demo.seed(); n1 = db.row("SELECT count(*) n FROM grabs")["n"]; db._conn.close()
+demo.prepare(); check(not glob.glob(os.path.join(d, "indexwatch.db*")), "a previous demo database is removed on start (a reset)")
+db.init(); demo.seed(); demo.seed()
+n2 = db.row("SELECT count(*) n FROM grabs")["n"]
+check(n1 == n2 and n1 > 100, f"seeding twice does not duplicate anything ({n2} sample grabs)")
+check(db.row("SELECT v FROM kv WHERE k='demo_database'")["v"] == "1", "the database is marked as a demo one")
+check(db.row("SELECT count(*) n FROM probes WHERE status='scheduled' AND due_at<=?", (demo.store.iso(demo.store.now()),))["n"] == 0,
+      "no check is 'scheduled' in the past")
+check(not any(r["indexer"] and r["indexer"].lower().startswith("indexer ") for r in db.rows("SELECT DISTINCT indexer FROM grabs")),
+      "indexer names are invented and not generic")
+db._conn.close()
+
+# ---------- outside connections are impossible (defence in depth)
+cfg.DEMO = True
+try:
+    r = arr.test_connection("radarr", "http://127.0.0.1:1", "k"); t1 = (not r["ok"]) and "turned off" in r["message"]
+    try: arr.Arr("radarr", "radarr", "http://127.0.0.1:1", "k"); t2 = False
+    except RuntimeError: t2 = True
+    worker.start({}); t3 = True       # returns at once, starts no thread
+finally:
+    cfg.DEMO = False
+check(t1, "the connection test does nothing in demo mode"); check(t2, "no Radarr/Sonarr client can be created in demo mode")
+
+# ---------- the server: real requests
+d = tempfile.mkdtemp(); proc, port, log = start(d); B = f"http://127.0.0.1:{port}"
+try:
+    check(wait_up(proc, port), "the demo server starts on an empty data folder")
+    c = httpx.Client(base_url=B, follow_redirects=False, timeout=20)
+    for path in ("/", "/grabs", "/grabs/1", "/redundancy", "/instances", "/settings", "/api/report.json", "/api/redundancy.json?drop=Harborline", "/health"):
+        check(c.get(path).status_code == 200, f"GET {path} works without logging in")
+    home = c.get("/").text
+    check("Sample data only" in home and 'data-demo' in home, "every page carries the demo banner")
+    check('href="/export"' not in home and 'action="/logout"' not in home and "/wizard" not in home, "no Export, Log out or setup-guide links")
+    check("Lighthouse NZB" in home and "Drop candidate" in home and "Keep" in home, "the sample data shows both Keep and Drop candidate verdicts")
+    for path in ("/login", "/setup", "/wizard", "/wizard/stack", "/export"):
+        r = c.get(path); check(r.status_code == 303 and r.headers["location"].endswith("/"), f"GET {path} just goes back to the demo")
+    for path in ("/export/all.zip", "/export/grabs.csv", "/export/dictionary.txt"):
+        check(c.get(path).status_code == 404, f"GET {path} is closed")
+    h = c.get("/").headers
+    check("frame-ancestors 'none'" in h.get("content-security-policy", "") and h.get("x-frame-options") == "DENY" and h.get("x-content-type-options") == "nosniff",
+          "security headers are set (CSP, no framing, no sniffing)")
+
+    token = c.get("/settings").text
+    snap = lambda: (c.get("/api/report.json").text, c.get("/settings").text, c.get("/instances").text)
+    s0 = snap()
+    posts = [("/settings", {"tz": "Europe/Paris", "section": "display"}), ("/settings/defaults", {}), ("/settings/token", {}),
+             ("/instances/add", {"app": "radarr", "name": "x", "url": "http://10.0.0.1:7878", "api_key": "k"}),
+             ("/instances/radarr/test", {}), ("/instances/radarr/edit", {"name": "hacked"}), ("/instances/radarr/toggle", {}),
+             ("/instances/radarr/remove", {}), ("/logout", {}), ("/login", {"password": "x"}), ("/setup", {"password": "longenough1", "again": "longenough1"}),
+             ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"})]
+    for path, data in posts:
+        r = c.post(path, data=data); check(r.status_code == 403, f"POST {path} is refused (403)")
+    check(c.post("/settings", data={"tz": "Europe/Paris"}).headers.get("content-type", "").startswith("text/html") and "read-only demo" in c.post("/settings").text,
+          "a refused form says why, in a normal page")
+    for m in ("put", "delete", "patch"):
+        check(getattr(c, m)("/settings").status_code == 403, f"{m.upper()} is refused")
+    check(snap() == s0, "after all those attempts nothing changed: same data, settings and instances")
+
+    tok = ""
+    import re
+    m = re.search(r"token=([A-Za-z0-9_\-]{10,})", c.get("/instances").text)
+    tok = m.group(1) if m else "x"
+    n_before = c.get("/grabs").text.count("<tr")
+    for u in (f"/webhook/radarr?token={tok}", "/webhook/radarr/Radarr (Movies)?token=" + tok):
+        r = c.post(u, json={"eventType": "Grab", "movie": {"id": 1, "title": "x"}, "release": {"indexer": "Evil"}}); check(r.status_code == 404, "a webhook is refused even with the right token")
+    check(c.get("/grabs").text.count("<tr") == n_before and "Evil" not in c.get("/api/report.json").text, "...and nothing was recorded")
+    allpages = " ".join(c.get(x).text for x in ("/", "/grabs", "/instances", "/settings", "/api/report.json"))
+    check("demo-not-a-real-key" not in allpages, "even the fake API key is never shown")
+    log.seek(0); lg = log.read()
+    check("Traceback" not in lg and "DEMO MODE" in lg, "the log says demo mode and has no errors")
+finally:
+    proc.terminate(); proc.wait(10)
+
+# ---------- a demo that was killed hard (marker may only be in the -wal file) restarts cleanly on the same folder
+d = tempfile.mkdtemp(); proc, port, log = start(d)
+try:
+    up = wait_up(proc, port); proc.kill(); proc.wait(10)
+    proc2, port2, log2 = start(d)
+    try:
+        check(up and wait_up(proc2, port2) and httpx.get(f"http://127.0.0.1:{port2}/").status_code == 200, "a demo killed without a clean stop restarts on the same folder")
+    finally:
+        proc2.terminate(); proc2.wait(10)
+finally:
+    if proc.poll() is None: proc.kill()
+
+# ---------- the server will not start next to a real database
+d = tempfile.mkdtemp(); cfg.DATA_DIR = d; db.init(); db._conn.execute("INSERT INTO settings(k,v) VALUES('password_hash','x')"); db._conn.commit(); db._conn.close()
+p = os.path.join(d, "indexwatch.db"); before, names = sha(p), sorted(os.listdir(d))
+proc, port, log = start(d)
+try:
+    up = wait_up(proc, port); proc.wait(15)
+    log.seek(0); lg = log.read()
+    check(not up and proc.returncode not in (0, None), "the server exits instead of starting on a real database")
+    check("real IndexWatch database" in lg and sha(p) == before and sorted(os.listdir(d)) == names, "...with a clear message, and the database untouched")
+finally:
+    if proc.poll() is None: proc.kill()
+
+print(f"{sum(ok)}/{len(ok)} checks passed"); sys.exit(0 if all(ok) else 1)

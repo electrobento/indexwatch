@@ -1,5 +1,6 @@
 import re
 import httpx
+from . import config as cfg
 
 TRANSPORT = None   # tests inject an httpx transport here
 
@@ -16,6 +17,8 @@ def clean_key(k):
 def test_connection(app, url, key, transport=None):
     """Ask the instance who it is. Returns {ok, message, version}. Never raises."""
     nice = app.capitalize()
+    if cfg.DEMO:
+        return {"ok": False, "version": None, "message": "Connections are turned off in the demo."}
     transport = transport or TRANSPORT
     try:
         with httpx.Client(base_url=url.rstrip("/") + "/api/v3", headers={"X-Api-Key": key},
@@ -50,6 +53,8 @@ def test_connection(app, url, key, transport=None):
 class Arr:
     """Client for Radarr or Sonarr (same v3 API shape, different ids)."""
     def __init__(self, app, name, url, key):
+        if cfg.DEMO:
+            raise RuntimeError("outside connections are turned off in demo mode")
         self.app = app    # "radarr" | "sonarr"
         self.name = name  # the instance's slot (its permanent id)
         self.url, self.key = url, key

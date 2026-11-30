@@ -125,3 +125,18 @@
     setTimeout(tick, 3000);
   }
 })();
+
+/* demo: forms that would save something are blocked by the server; explain it on the spot instead */
+(function () {
+  if (!document.body.hasAttribute('data-demo')) return;
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (!f || (f.getAttribute('method') || 'get').toLowerCase() !== 'post') return;
+    e.preventDefault();
+    var b = document.getElementById('demo-banner');
+    if (!b) return;
+    b.classList.add('flash');
+    b.scrollIntoView({ block: 'nearest' });
+    setTimeout(function () { b.classList.remove('flash'); }, 1600);
+  }, true);
+})();

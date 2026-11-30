@@ -50,4 +50,6 @@ def _loop(clients):
         stop.wait(10)
 
 def start(clients):
+    if cfg.DEMO:
+        return          # the demo never syncs or searches anything
     threading.Thread(target=_loop, args=(clients,), daemon=True, name="worker").start()
