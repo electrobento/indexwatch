@@ -87,6 +87,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
     page = cl.get("/settings").text
     secs = ("checks", "syncing", "display", "rejections", "webhooks")
     check(all(f'name="section" value="{x}"' in page for x in secs) and page.count("<form") >= 7 and 'data-tab="all"' in page, "page has one form per section, plus the tab list with All settings")
+    check('<a href="/wizard" class="guide">Setup guide</a>' in page, "the Settings menu has a Setup guide item that opens the guide")
     before = settings.current()
     r = post(cl, "/settings", section="syncing", sync_minutes="9", backfill_days="45")
     after = settings.current()

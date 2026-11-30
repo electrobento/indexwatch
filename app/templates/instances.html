@@ -8,7 +8,7 @@
 <label class="field">Address
 <input type="text" name="url" value="{{ f.get('url','') }}" placeholder="http://192.168.1.10:7878" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <label class="field"><span>API key {% if not new %}<span class="hint">(leave blank to keep the current one)</span>{% endif %}</span>
-<input type="password" name="api_key" value="" autocomplete="off" placeholder="{{ 'unchanged' if not new else 'From Settings, General in Radarr or Sonarr' }}"></label>
+<input type="password" name="api_key" value="{{ f.get('api_key','') }}" autocomplete="off" placeholder="{{ 'unchanged' if not new else 'From Settings, General in Radarr or Sonarr' }}"></label>
 </div>
 <div class="actions">
 <button type="submit" name="action" value="test">Test connection</button>

@@ -304,17 +304,28 @@ async def _save(request, slot=None):
     f = await _form(request)
     wiz = f.get("wizard") == "1"      # added from the setup guide: stay in the guide
     def page(status=200, **kw):
-        return _wizard_page(request, "connect", status, **kw) if wiz else _inst_page(request, status, **kw)
+        r = _wizard_page(request, "connect", status, **kw) if wiz else _inst_page(request, status, **kw)
+        if f.get("api_key"):
+            r.headers["Cache-Control"] = "no-store"     # the page hands the key the person just typed back to them
+        return r
     action = f.get("action", "save")
     v, err = instances.validate(f.get("app", ""), f.get("name", ""), f.get("url", ""), f.get("api_key", ""), slot)
     which = slot or "add"
     if err:
         return page(400, error=err, form=f, form_for=which)
+    days = None
+    if wiz and f.get("backfill_days") is not None:     # the setup guide also asks how much history to read
+        bclean, berr = settings.validate({**settings.current(), "backfill_days": f.get("backfill_days", "")})
+        if "backfill_days" in berr:
+            return page(400, error=berr["backfill_days"], form=f, form_for=which)
+        days = bclean["backfill_days"]
     res = arrmod.test_connection(v["app"], v["url"], v["key"])
     if action == "test":
         return page(form=f, form_for=which, test=res, test_for=which)
     if not res["ok"] and action != "save_anyway":
         return page(400, error="Could not save yet: " + res["message"], form=f, form_for=which, allow_anyway=True)
+    if days is not None and not slot:
+        settings.save({"backfill_days": days})        # before the instance exists, so its first read uses it
     if slot:
         instances.update(slot, v)
         new = slot
@@ -508,14 +519,28 @@ def export_file(name: str, days: int = 90, source: str = "all", instance: str = 
 
 @app.get("/redundancy")
 def redundancy_page(request: Request, days: int = 90, source: str = "all", instance: str = "all",
-                    drop: list[str] = Query(default=[])):
+                    drop: list[str] = Query(default=[]), page: int = 1):
     f = _filters(days, source, instance)
-    return T.TemplateResponse(request, "redundancy.html", {**f, "names": store.client_names(),
-                                                           "r": analysis.redundancy(drop=drop, **f)})
+    r = analysis.redundancy(drop=drop, **f)
+    per, rows, pages = 25, [], 1
+    if r["custom"]:
+        allg = r["custom"]["grabs"]
+        pages = max(1, -(-len(allg) // per))
+        page = min(max(page, 1), pages)
+        rows = allg[(page - 1) * per: page * per]
+    def purl(n):
+        q = [("days", f["days"]), ("source", f["source"]), ("instance", f["instance"])] + [("drop", d) for d in drop] + [("page", n)]
+        return "/redundancy?" + urllib.parse.urlencode(q) + "#affected"
+    return T.TemplateResponse(request, "redundancy.html", {**f, "names": store.client_names(), "r": r, "page": page, "pages": pages,
+                                                           "rows": rows, "per": per, "purl": purl})
 
 @app.get("/api/redundancy.json")
 def redundancy_json(days: int = 90, source: str = "all", instance: str = "all", drop: list[str] = Query(default=[])):
-    return analysis.redundancy(drop=drop, **_filters(days, source, instance))
+    r = analysis.redundancy(drop=drop, **_filters(days, source, instance))
+    if r["custom"]:       # machine-readable output stays anonymous, like the exports: no titles, release names or ids
+        strip = lambda x: x and {"quality": x["quality"], "score": x["score"], "indexers": x["indexers"]}
+        r["custom"]["grabs"] = [{"kind": g["kind"], "best": strip(g["best"]), "instead": strip(g["instead"])} for g in r["custom"]["grabs"]]
+    return r
 
 @app.get("/api/report.json")
 def report_json(days: int = 90, source: str = "all", instance: str = "all"):
@@ -560,7 +585,28 @@ def grabs(request: Request):
         page = max(1, int(qp.get("page", 1)))
     except ValueError:
         page = 1
+    # scope: the window of the Indexers page, and optionally the grabs behind one of its counts (links from that page)
+    try:
+        s_days = int(qp.get("days", 0))
+    except ValueError:
+        s_days = 0
+    s_days = s_days if 1 <= s_days <= 3650 else 0
+    s_src = qp.get("source", "") if qp.get("source") in ("radarr", "sonarr") else ""
+    s_client = (qp.get("client") or "")[:100]
+    s_credit = qp.get("credit", "") if qp.get("credit") in analysis.CREDITS else ""
+    s_by = (qp.get("by") or "")[:200] if s_credit else ""
+    if s_credit and not s_by:
+        s_credit = ""
     where, args = [], []
+    if s_credit:
+        ids = analysis.credited_ids(s_days or 90, s_src or "all", s_client or "all", s_credit, s_by)
+        where.append("g.id IN (SELECT value FROM json_each(?))"); args.append(json.dumps(ids))
+    elif s_days or s_src or s_client:
+        if s_days: where.append("g.grabbed_at>=?"); args.append(store.iso(store.now() - timedelta(days=s_days)))
+        if s_src: where.append("g.source=?"); args.append(s_src)
+        if s_client:
+            slots = [r["slot"] for r in db.rows("SELECT slot FROM instances WHERE name=?", (s_client,))]
+            where.append("g.instance IN (%s)" % ",".join("?" * len(slots)) if slots else "0=1"); args += slots
     for term in q.split():   # every word must appear in the title, the release name or the indexer
         like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         where.append("(g.media_title LIKE ? ESCAPE '\\' OR g.release_title LIKE ? ESCAPE '\\' OR g.indexer LIKE ? ESCAPE '\\')")
@@ -585,8 +631,16 @@ def grabs(request: Request):
         g["instance_name"] = names.get(g["instance"], g["instance"])
         g["probes"] = by_grab.get(g["id"], [])
     all_inst = [r["instance"] for r in db.rows("SELECT DISTINCT instance FROM grabs")]
-    f = {"q": q, "outcome": outcome, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per}
-    filtered = bool(q or outcome != "all" or indexer or inst or d_from or d_to)
+    f = {"q": q, "outcome": outcome, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per,
+         "credit": s_credit, "by": s_by, "days": s_days or "", "source": s_src, "client": s_client}
+    filtered = bool(q or outcome != "all" or indexer or inst or d_from or d_to or s_credit or s_days or s_src or s_client)
+    early, final = cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]
+    what = {"decisive_early": f"was the only indexer offering the top-ranked release at the {early} check",
+            "decisive_final": f"was the only indexer offering the top-ranked release at the {final} check",
+            "top_final": f"offered the top-ranked release at the {final} check, alone or tied with others",
+            "seen_final": f"returned at least one usable release at the {final} check"}
+    bits = ([f"last {s_days} days"] if s_days else []) + ({"radarr": ["Radarr only"], "sonarr": ["Sonarr only"]}.get(s_src, [])) + ([f"client {s_client}"] if s_client else [])
+    scope_note = ((f"Grabs where {s_by} {what[s_credit]}" if s_credit else "Grabs") + (f" ({', '.join(bits)})" if bits else "")) if (s_credit or bits) else ""
 
     def url(**over):   # this view's address with some parameters changed; defaults and blanks are left out
         d = {**f, **over}
@@ -594,7 +648,7 @@ def grabs(request: Request):
                 and not (k == "dir" and v == "desc") and not (k == "per" and v == 50) and not (k == "page" and v == 1)}
         return "/grabs" + ("?" + urllib.parse.urlencode(keep) if keep else "")
     return T.TemplateResponse(request, "grabs.html", {"url": url,
-        "grabs": rows, "f": f, "total": total, "page": page, "pages": pages, "filtered": filtered,
+        "grabs": rows, "f": f, "total": total, "page": page, "pages": pages, "filtered": filtered, "scope_note": scope_note,
         "first": (page - 1) * per + 1 if total else 0, "last": min(page * per, total), "sizes": GRAB_PAGE_SIZES,
         "indexers": [r["indexer"] for r in db.rows("SELECT DISTINCT indexer FROM grabs WHERE indexer IS NOT NULL AND indexer<>'' ORDER BY indexer COLLATE NOCASE")],
         "instances": sorted(((i, names.get(i, i)) for i in all_inst), key=lambda x: x[1].lower()), "outcomes": GRAB_OUTCOMES})

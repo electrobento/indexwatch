@@ -417,3 +417,19 @@ details.how>.body{padding:4px 16px 16px;border-top:1px solid var(--line);padding
 .demo-banner p{margin:0}
 .demo-banner a{color:inherit;font-weight:600;text-decoration:underline}
 .demo-banner.flash{outline:3px solid var(--warning);outline-offset:-3px}
+
+/* ---------- redundancy: affected grabs ---------- */
+table.aff td .rel{display:block;font-family:"Spline Sans Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:18px;overflow-wrap:anywhere}
+table.aff td .meta{display:block;color:var(--on-s-var);font-size:13px;line-height:18px;margin-top:2px}
+
+/* ---------- clickable counts on the Indexers page ---------- */
+a.cnt{color:inherit;font-weight:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px;border-radius:4px;padding:0 2px;margin:0 -2px}
+a.cnt:hover{color:var(--primary);text-decoration-color:currentColor}
+a.cnt:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.callout.scope{margin-bottom:12px}
+table.aff{table-layout:fixed;width:100%}
+table.aff th:nth-child(1){width:22%}
+table.aff th:nth-child(2),table.aff th:nth-child(3){width:39%}
+table.aff td{white-space:normal;vertical-align:top;text-align:left}
+table.aff td.title .chip{margin-top:4px}
+table.aff td .cell{display:block;min-width:0;flex:1;text-align:left}

@@ -55,7 +55,10 @@
     <label class="field"><span>Address <span class="hint">(inside Docker, &ldquo;localhost&rdquo; means IndexWatch itself: use the container name on a shared network, like <code>http://radarr:7878</code>, or the host&rsquo;s IP and port)</span></span>
       <input type="text" name="url" value="{{ form.get('url','') }}" placeholder="http://radarr:7878" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="field"><span>API key <span class="hint">(in Radarr or Sonarr: <b>Settings &rarr; General &rarr; API Key</b>)</span></span>
-      <input type="password" name="api_key" value="" autocomplete="off"></label>
+      <input type="password" name="api_key" value="{{ form.get('api_key','') }}" autocomplete="off"></label>
+    <label class="field"><span>Days of history to read <span class="hint">(1 to 3650, default 90)</span></span>
+      <input type="number" name="backfill_days" min="1" max="3650" step="1" inputmode="numeric" value="{{ form.get('backfill_days', v.backfill_days) }}"></label>
+    <p class="note small">When an instance is first added, IndexWatch reads this many days of its download history, so the Grabs, Failed and Import rate columns have data from day one. The re-checks that tell indexers apart only start with <em>new</em> grabs. It applies to instances you add from now on; it is also under Settings, Syncing.</p>
     <div class="actions"><button type="submit" name="action" value="test">Test connection</button><button type="submit" name="action" value="save" class="primary">Add instance</button>
     {% if allow_anyway %}<button type="submit" name="action" value="save_anyway">Add anyway</button>{% endif %}</div>
     {% if test %}<p class="{{ 'test-ok' if test.ok else 'test-bad' }}" role="status">{{ icon('ok' if test.ok else 'warn','ic18') }}<span>{{ test.message }}</span></p>{% endif %}

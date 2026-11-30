@@ -13,6 +13,7 @@
  'avg_gap': 'When decisive: the average custom format score lead over the next-best indexer. Only counted when both were in the same quality tier.',
  'verdict': 'Keep: decisive at least once. Drop candidate: returned results but was never decisive. No check data: never appeared in a ' ~ r.final_label ~ ' check. Verdicts need ' ~ r.min_sample ~ ' final checks first, and are a prompt to look closer, not an instruction.'
 } %}
+{% macro gl(i, n, credit='', outcome='') %}{% if n and i.indexer != '(unknown)' %}{% set q = {'days': days} %}{% if source != 'all' %}{% set _ = q.update({'source': source}) %}{% endif %}{% if instance != 'all' %}{% set _ = q.update({'client': instance}) %}{% endif %}{% if credit %}{% set _ = q.update({'credit': credit, 'by': i.indexer}) %}{% else %}{% set _ = q.update({'indexer': i.indexer}) %}{% if outcome %}{% set _ = q.update({'outcome': outcome}) %}{% endif %}{% endif %}<a class="cnt" href="/grabs?{{ q|urlencode }}" title="Show these {{n}} grab{{ '' if n==1 else 's' }}">{{n}}</a>{% else %}{{n}}{% endif %}{% endmacro %}
 <div class="head-row">
 <div class="head">
 <h1>Indexer value</h1>
@@ -50,15 +51,15 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 {{ th('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ th('avg_gap','Avg score lead','sep') }}</tr></thead>
 <tbody>{% for i in r.indexers %}<tr>
 <td class="name sep">{{i.indexer}}</td>
-<td>{{ lbl('grabs','Grabs') }}{{i.grabs}}</td>
+<td>{{ lbl('grabs','Grabs') }}{{ gl(i, i.grabs) }}</td>
 <td>{{ lbl('packs','Packs') }}{{i.packs}}</td>
-<td>{{ lbl('imported','Imported') }}{{i.imported}}</td>
-<td>{{ lbl('failed','Failed') }}{{i.failed}}</td>
+<td>{{ lbl('imported','Imported') }}{{ gl(i, i.imported, outcome='imported') }}</td>
+<td>{{ lbl('failed','Failed') }}{{ gl(i, i.failed, outcome='failed') }}</td>
 <td class="sep">{{ lbl('import_rate','Import rate') }}{{ '%.0f%%'|format(i.import_rate) if i.import_rate is not none else '–' }}</td>
-<td>{{ lbl('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{i.decisive_early}}</td>
-<td>{{ lbl('decisive_final','Decisive (' ~ r.final_label ~ ')') }}<b>{{i.decisive_final}}</b></td>
-<td>{{ lbl('top_final','Top-ranked (' ~ r.final_label ~ ')') }}{{i.top_final}}</td>
-<td>{{ lbl('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{i.seen_final}}</td>
+<td>{{ lbl('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{ gl(i, i.decisive_early, 'decisive_early') }}</td>
+<td>{{ lbl('decisive_final','Decisive (' ~ r.final_label ~ ')') }}<b>{{ gl(i, i.decisive_final, 'decisive_final') }}</b></td>
+<td>{{ lbl('top_final','Top-ranked (' ~ r.final_label ~ ')') }}{{ gl(i, i.top_final, 'top_final') }}</td>
+<td>{{ lbl('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ gl(i, i.seen_final, 'seen_final') }}</td>
 <td class="sep">{{ lbl('avg_gap','Avg score lead') }}{{ '+%.0f'|format(i.avg_gap) if i.avg_gap is not none else '–' }}</td>
 <td class="l verdict-col">{{ lbl('verdict','Verdict') }}<span class="pill {{ 'drop' if i.verdict=='Drop candidate' else ('keep' if i.verdict=='Keep' else '') }}">{{ icon(vicon.get(i.verdict,'minus'),'ic15') }}<span>{{i.verdict}}</span></span></td>
 </tr>{% endfor %}</tbody></table></div>
@@ -69,7 +70,7 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 ({{r.n_early}} at the {{r.early_label}} check, {{r.n_final}} at the {{r.final_label}} check).</p>
 {% if r.n_failed_excluded %}<p>{{r.n_failed_excluded}} failed download{{ '' if r.n_failed_excluded==1 else 's' }} {{ 'is' if r.n_failed_excluded==1 else 'are' }} left out of the re-check columns: a failed grab earns no credit, and its retry stands for the episode. {{ 'It stays' if r.n_failed_excluded==1 else 'They stay' }} in Grabs, Failed and Import rate.</p>{% endif %}
 {% if r.n_final < r.min_sample %}<p>Verdicts need at least {{r.min_sample}} final checks; {{r.min_sample - r.n_final}} to go.</p>{% endif %}
-<p>Hover, tap or focus any column heading for its definition.</p>
+<p>Hover, tap or focus any column heading for its definition. Click a number to see the grabs behind it.</p>
 </div></div>
 <p class="note">Imported and failed counts come from Radarr/Sonarr history. Downloads blocked by a "not an upgrade" warning stay pending, so they are in Grabs but in neither column.
 A "decisive" at {{r.early_label}} that disappears by {{r.final_label}} means the indexer was fast, not unique. Season packs and multi-episode releases are counted under Packs but not compared.</p>

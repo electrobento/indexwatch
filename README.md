@@ -33,10 +33,20 @@ It defers to Radarr/Sonarr entirely. IndexWatch applies no size, quality or lang
 
 <p align="center"><img src="docs/screenshots/phone.png" alt="The Indexers page on a phone" width="320"></p>
 
+## How the checks work
+
+IndexWatch only ever talks to your Radarr and Sonarr. It never contacts your indexers and never holds their API keys.
+
+After a grab, at your check times (5 minutes and 24 hours by default), IndexWatch asks Radarr/Sonarr to run the same search as **Interactive Search** for that movie or episode and reads the ranked results back. **Radarr and Sonarr make the actual indexer API calls** (directly, or through Prowlarr or NZBHydra2 if those sit in between). To an indexer, a check looks like any other search from your \*arr.
+
+Why search again instead of reading it from Radarr/Sonarr? Their history only records the release they grabbed, not what the other indexers offered at that moment, and a grab often comes from an RSS feed that never asks every indexer.
+
+**API limits:** each check is roughly one search per indexer, so every extra check time multiplies the number of API hits. If your indexers have daily limits, keep the check times few (Settings, Checks).
+
 ## What you need
 
 - **Radarr and/or Sonarr** (any current version; IndexWatch uses the v3 API they all share).
-- **Your indexers added to Radarr/Sonarr as separate entries, one per indexer.** This is the one thing that matters, because IndexWatch compares indexers by the names Radarr/Sonarr report. Any of these works:
+- **Your indexers added to Radarr/Sonarr as separate entries, one per indexer.** This is the key requirement, because IndexWatch compares indexers by the names Radarr/Sonarr report. Any of these works:
   - **Prowlarr:** Settings, Apps, add Radarr/Sonarr with Full Sync. Each indexer becomes its own entry and priorities carry over.
   - **NZBHydra2:** in its config, use the button that configures NZBHydra in Radarr/Sonarr and choose **one entry for every configured indexer** (not a single entry).
   - **Directly:** Radarr/Sonarr, Settings, Indexers, add each indexer yourself.
@@ -75,7 +85,7 @@ volumes:
 docker compose up -d
 ```
 
-Open `http://your-docker-host:8088`. A short **setup guide** takes it from there: choose a password, check your indexer setup, connect Radarr/Sonarr (with a Test button), add the webhooks (it confirms when a test arrives) and pick your timezone. Every step can be skipped, and **Settings, Setup guide** runs it again. No environment variables are needed.
+Open `http://your-docker-host:8088`. A short **setup guide** takes it from there: choose a password, check your indexer setup, connect Radarr/Sonarr (with a Test button, and how many days of history to read), add the webhooks (it confirms when a test arrives) and pick your timezone. Every step after the password can be skipped, and you can run the guide again any time from **Settings, Setup guide** in the menu on the left. No environment variables are needed.
 
 If Radarr/Sonarr can't be reached by name, use the host's IP (`http://192.168.x.x:7878`) or join their Docker network (the commented `networks` lines above).
 
@@ -89,13 +99,13 @@ If Radarr/Sonarr can't be reached by name, use the host's IP (`http://192.168.x.
 
 - **Password:** the first time you open the dashboard it asks you to choose one (at least 8 characters, no username). After that every page, the JSON endpoints and the exports need it. `/health` and the webhooks do not (webhooks use their own token). After five wrong guesses in a row, logins are locked for 30 seconds, doubling each time up to 15 minutes.
 - **Forgot it?** `docker exec -it indexwatch python -m app.reset_password` sets a new one and signs everyone out.
-- **Settings live in the database**, edited on the Settings page, and take effect at once. A brand-new install starts with no instances and a random webhook token. (Very early versions were configured with environment variables such as `RADARR_URL`; if the first start finds those, it imports them once and ignores them afterwards.)
+- **Settings live in the database**, edited on the Settings page, and take effect at once. A brand-new install starts with no instances and a random webhook token.
 
 ## Instances (Radarr and Sonarr, one or many)
 
 The **Instances** page lists every Radarr and Sonarr IndexWatch watches. For each one you can:
 
-- **Add:** choose Radarr or Sonarr, give it a name (any text, just a label), its address (`http://host:7878`) and API key. *Test connection* asks the instance who it is and shows its version; it also catches a Sonarr address entered as Radarr, a rejected key, or a wrong port. Saving requires a passing test (with a *Save anyway* button if you know better). The instance starts working at once and its recent history is read straight away.
+- **Add:** choose Radarr or Sonarr, give it a name (any text, just a label), its address (`http://host:7878`) and API key. *Test connection* asks the instance who it is and shows its version; it also catches a Sonarr address entered as Radarr, a rejected key, or a wrong port. Saving requires a passing test (with a *Save anyway* button if you know better). The instance starts working at once and its recent history is read straight away (90 days by default; the setup guide asks, and it is under Settings, Syncing).
 - **Edit:** change the name, address or key (leave the key blank to keep it). History stays attached.
 - **Disable / enable:** a disabled instance stops syncing and checking, and nothing is lost. Checks that fell due while it was off are skipped when it comes back, because running them hours late would record them wrongly as "5m" checks.
 - **Remove:** forgets the address and key. The history and the name stay in your data and exports. Adding the same Radarr again creates a new instance.
@@ -141,7 +151,7 @@ The **Redundancy** page answers "what would I lose if I dropped these indexers *
 
 Tick the indexers you are thinking of **dropping** and click *Show what I would lose*. The result is in plain language: how many grabs would still have had their best release, how many would get a worse one (and how much worse), which dropped indexers had offered the lost releases, and whether the loss comes from ties among the dropped ones (each alone covered, the combination not). A line above the picker lists a set that can be dropped together with no measured loss.
 
-It uses each grab's final check and the same filters as the dashboard (apps, client, window). Season packs and failed downloads are not included: a failed grab earns no credit, and the retry (a new grab) stands for the episode. Failed grabs stay in the Grabs, Failed and Import rate columns, and in the export with their outcome. A JSON version is at `/api/redundancy.json` (repeat `drop=NAME` for each indexer). As with the verdicts, treat small samples (under the minimum-checks setting) as rough.
+It uses each grab's final check and the same filters as the dashboard (apps, client, window). Season packs and failed downloads are not included: a failed grab earns no credit, and the retry (a new grab) stands for the episode. Failed grabs stay in the Grabs, Failed and Import rate columns, and in the export with their outcome. Below the summary, **the grabs that would have gotten a worse release are listed** with the best release that was offered and the one you would get instead, each with its quality and score, worst losses first. A JSON version is at `/api/redundancy.json` (it includes the list without titles or release names, like the exports) (repeat `drop=NAME` for each indexer). As with the verdicts, treat small samples (under the minimum-checks setting) as rough.
 
 ## Exporting data for analysis
 
@@ -157,6 +167,7 @@ Hover, tap or keyboard-focus any column heading for an explanation of it. On pho
 - **Avg score lead:** how many custom format points it beat the next-best indexer by when decisive.
 - **Two time spans:** Grabs, Packs, Imported, Failed and Import rate cover every grab in the window, including history read when the app was set up. The check-based columns (Decisive, Top-ranked, Offered results, Avg score lead) only exist for grabs made while IndexWatch was running, because old search results can't be re-run.
 - **Grab page:** the top shows the result of every check (5m, 24h) in one place; the full result tables follow.
+- **Click a number** (Grabs, Imported, Failed, Decisive, Top-ranked, Offered results) to see exactly the grabs behind it, in the same window and filters. A decisive grab is credited to the indexer that was the only source of the best release, which can differ from the one the grab actually came from; the Indexer column shows where it came from.
 - Verdicts are a prompt to look, not a command. Check the Grabs pages before dropping anything.
 
 ## Security and privacy

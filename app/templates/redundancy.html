@@ -64,6 +64,25 @@ but dropping both loses it. Tick the indexers you are thinking of <b>dropping</b
 {% endif %}
 </section>
 </div>
+{% if r.custom and r.custom.grabs %}{% set c = r.custom %}
+<section class="card stack" id="affected" aria-labelledby="aff-h">
+  <div class="card-head"><h2 id="aff-h">The {{ c.grabs|length }} grab{{ '' if c.grabs|length==1 else 's' }} that would have gotten a worse release</h2>
+  <p class="note small">Worst losses first, then newest first. "Best offered" is the top-ranked release at the {{r.final_label}} check; "Instead" is the best one the indexers you keep would have offered. Score is the custom format score.</p></div>
+  <div class="scroll"><table class="cards aff">
+  <thead><tr><th class="l">Title</th><th class="l">Best offered</th><th class="l">Instead</th></tr></thead>
+  <tbody>{% for g in rows %}<tr>
+  <td class="title"><a href="/grabs/{{g.grab_id}}">{{g.media_title}}</a> <span class="chip">{{ g.grabbed_at|local }}</span></td>
+  <td class="l"><span class="lbl">Best offered</span><span class="cell"><span class="rel">{{g.best.title}}</span><span class="meta">{{g.best.quality or 'unknown quality'}}, score {{g.best.score}} &middot; {{ g.best.indexers|join(', ') }}</span></span></td>
+  <td class="l"><span class="lbl">Instead</span><span class="cell">{% if g.instead %}<span class="rel">{{g.instead.title}}</span><span class="meta">{{g.instead.quality or 'unknown quality'}}, score {{g.instead.score}} &middot; {{ g.instead.indexers|join(', ') }}{% if g.kind=='quality' %} &middot; <b>lower quality</b>{% else %} &middot; <b>{{ g.instead.score - g.best.score }}</b> points{% endif %}</span>
+  {% else %}<span class="rel"><b>Nothing usable left</b></span><span class="meta">only the indexers you would drop had offered anything</span>{% endif %}</span></td>
+  </tr>{% endfor %}</tbody></table></div>
+  {% if pages > 1 %}<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a class="btn" href="{{ purl(1) }}">First</a><a class="btn" href="{{ purl(page-1) }}" rel="prev">Previous</a>{% else %}<span class="btn off" aria-hidden="true">First</span><span class="btn off" aria-hidden="true">Previous</span>{% endif %}
+  <span class="pos">Page {{page}} of {{pages}}</span>
+  {% if page < pages %}<a class="btn" href="{{ purl(page+1) }}" rel="next">Next</a><a class="btn" href="{{ purl(pages) }}">Last</a>{% else %}<span class="btn off" aria-hidden="true">Next</span><span class="btn off" aria-hidden="true">Last</span>{% endif %}
+  </nav>{% endif %}
+</section>
+{% endif %}
 {% if r.no_data %}<p class="note">Not included, because none of their results were usable in any check: {{ r.no_data|join(', ') }}. Nothing can be said about them here.</p>{% endif %}
 <p class="note">How this is worked out: for each grab, each indexer's best usable release at the {{r.final_label}} check is compared. Dropping a set removes those indexers' results from that check,
 and the grab counts as affected if the best remaining release ranks lower than the original best. Season packs and failed downloads are not included, and it ignores anything after the check (for example a release later removed).</p>

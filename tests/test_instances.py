@@ -63,6 +63,10 @@ with TestClient(main.app, follow_redirects=False) as cl:
     check(r.status_code == 400 and "API key was rejected" in r.text and "Save anyway" in r.text and not db.rows("SELECT * FROM instances"), "add: a failing test blocks saving and offers 'Save anyway'; nothing stored")
     r = post(cl, "/instances/add", app="radarr", name="Client A", url="http://good-radarr:7878/", api_key="secretkey1234", action="test")
     check(r.status_code == 200 and "Radarr 5.14.0.9383 connected" in r.text and not db.rows("SELECT * FROM instances"), "add: Test connection shows the result and stores nothing")
+    check('name="api_key" value="secretkey1234"' in r.text and r.headers.get("cache-control") == "no-store",
+          "add: after Test connection the typed API key is still in the field (not wiped), and the page is not cached")
+    r = post(cl, "/instances/add", app="radarr", name="Client A", url="http://badkey:7878", api_key="typedkey", action="save")
+    check('name="api_key" value="typedkey"' in r.text, "add: after a failed save the typed API key is still in the field")
     r = post(cl, "/instances/add", app="radarr", name="Client A", url="http://good-radarr:7878/", api_key="secretkey1234", action="save")
     check(r.status_code == 303 and "done=added" in r.headers["location"], "add: saved after a good test")
     check(list(main.CLIENTS) == ["radarr"] and main.CLIENTS["radarr"].url == "http://good-radarr:7878", "add: takes effect at once, no restart")
@@ -84,6 +88,10 @@ with TestClient(main.app, follow_redirects=False) as cl:
     db.run("INSERT INTO probes(grab_id,label,due_at,status) VALUES(?,?,?, 'scheduled')", (gid, "5m", store.iso(store.now() - __import__("datetime").timedelta(hours=3))))
     db.run("INSERT INTO probes(grab_id,label,due_at,status) VALUES(?,?,?, 'scheduled')", (gid, "24h", store.iso(store.now() + __import__("datetime").timedelta(hours=20))))
     # edit
+    r = post(cl, "/instances/radarr/edit", name="Client A", url="http://good-radarr:7878", api_key="newtypedkey", action="test")
+    check('name="api_key" value="newtypedkey"' in r.text, "edit: after Test connection a newly typed key stays in the field")
+    r = post(cl, "/instances/radarr/edit", name="Client A", url="http://good-radarr:7878", api_key="", action="test")
+    check('name="api_key" value=""' in r.text and "secretkey1234" not in r.text, "edit: with no new key the field stays empty and the stored key is never shown")
     r = post(cl, "/instances/radarr/edit", name="Client A (renamed)", url="http://good-radarr:7878", api_key="", action="save")
     row = db.row("SELECT * FROM instances WHERE slot='radarr'")
     check(r.status_code == 303 and row["name"] == "Client A (renamed)" and row["api_key"] == "secretkey1234", "edit: rename with a blank key keeps the stored key")

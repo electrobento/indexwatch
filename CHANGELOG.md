@@ -2,6 +2,18 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-11-30
+
+### Fixed
+- **Test connection no longer wipes the API key.** In the setup guide and on the Instances page, the key you typed stays in the field after a test or an error (and the page is not cached).
+- The Settings menu now has the **Setup guide** item that the README described.
+
+### Added
+- **Redundancy:** a paged list of the grabs that would have gotten a worse release, with the best release offered and the one you would get instead (quality and score), worst losses first. Also in `/api/redundancy.json`, without titles or release names, like the exports.
+- **Indexers page:** the Grabs, Imported, Failed, Decisive, Top-ranked and Offered numbers are links to exactly the grabs behind them. The Grabs page shows which grabs it is listing and keeps that scope while you search, sort and page.
+- **Setup guide:** asks how many days of history to read when you add the first instance.
+- README: how the checks work (Radarr and Sonarr make the indexer API calls, not IndexWatch) and how that affects indexer API limits.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

@@ -12,8 +12,10 @@
 <h1>Grabs</h1>
 <p class="note small">Times are shown in {{ tz_abbrev() }}. {% if total %}Showing {{first}}&ndash;{{last}} of {{total}} grab{{ '' if total==1 else 's' }}{% if filtered %} matching your filters{% endif %}.{% else %}{{ 'No grabs match.' if filtered else 'No grabs recorded yet.' }}{% endif %}</p>
 </div>
+{% if scope_note %}<div class="callout scope" role="note">{{ icon('info') }}<p>{{ scope_note }}. <a href="{{ url(credit='', by='', days='', source='', client='') }}">Show all grabs</a>{% if f.credit %}<br><span class="note small">The Indexer column shows where each grab actually came from, which can be a different indexer.</span>{% endif %}</p></div>{% endif %}
 {% set nfilters = (1 if f.outcome != 'all' else 0) + (1 if f.indexer else 0) + (1 if f.instance else 0) + (1 if f['from'] else 0) + (1 if f['to'] else 0) %}
 <form class="gform" method="get" action="/grabs" aria-label="Search and filter grabs">
+  {% for k in ('credit','by','days','source','client') %}{% if f[k] %}<input type="hidden" name="{{k}}" value="{{f[k]}}">{% endif %}{% endfor %}
   <div class="gsearch">
     <label for="g-q">Search<input id="g-q" type="search" name="q" value="{{f.q}}" placeholder="Title, release name or indexer" autocomplete="off" spellcheck="false"></label>
     <button type="submit" class="primary">{{ icon('search','ic18') }}<span>Search</span></button>

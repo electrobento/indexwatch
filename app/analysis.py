@@ -50,7 +50,15 @@ def select_grabs(days, source="all", instance="all"):
         q, args = q + " AND instance IN (%s)" % ",".join("?" * len(slots)), args + slots
     return db.rows(q + " ORDER BY grabbed_at", args)
 
-def build_report(days, source="all", instance="all"):
+CREDITS = ("decisive_early", "decisive_final", "top_final", "seen_final")
+
+def build_report(days, source="all", instance="all", collect=None):
+    """collect: optional dict that is filled with {(column, indexer): [grab ids]} for the check-based columns, so the
+    Grabs page can list exactly the grabs behind a number."""
+    def credit(col, ix, gid):
+        S[ix][col] += 1
+        if collect is not None:
+            collect.setdefault((col, ix), []).append(gid)
     grabs = select_grabs(days, source, instance)
     early_label, final_label = cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]
     S = defaultdict(lambda: defaultdict(int))
@@ -80,15 +88,15 @@ def build_report(days, source="all", instance="all"):
             if p["label"] == early_label:
                 n_early += 1
                 if a["decisive"]:
-                    S[a["top"][0]]["decisive_early"] += 1
+                    credit("decisive_early", a["top"][0], g["id"])
             if p["label"] == final_label:
                 n_final += 1
                 for ix in a["present"]:
-                    S[ix]["seen_final"] += 1
+                    credit("seen_final", ix, g["id"])
                 for ix in a["top"]:
-                    S[ix]["top_final"] += 1
+                    credit("top_final", ix, g["id"])
                 if a["decisive"]:
-                    S[a["top"][0]]["decisive_final"] += 1
+                    credit("decisive_final", a["top"][0], g["id"])
                     if a["gap_cf"] is not None:
                         gaps[a["top"][0]].append(a["gap_cf"])
                     if a["quality_gap"]:
@@ -116,6 +124,12 @@ def build_report(days, source="all", instance="all"):
             "n_grabs": len(grabs), "n_checked": n_checked, "first_check": first_check,
             "n_failed_excluded": n_failed_excl}
 
+
+def credited_ids(days, source, instance, column, indexer):
+    """The ids of the grabs behind one count on the Indexers page (column is one of CREDITS)."""
+    got = {}
+    build_report(days, source, instance, collect=got)
+    return got.get((column, indexer), [])
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Joint redundancy: what would be lost by dropping SEVERAL indexers together?
@@ -173,6 +187,41 @@ def explain_drop(checks, removed):
             holders[ix] = holders.get(ix, 0) + 1
     return {"holders": dict(sorted(holders.items(), key=lambda kv: (-kv[1], kv[0].lower()))), "tied": tied}
 
+def affected_grabs(days, source, instance, drop):
+    """The grabs that would have gotten a worse release if `drop` had been gone: each with the best release that was on
+    offer at the final check and the best one that would have been left (or nothing). Worst losses first."""
+    drop, rows = set(drop), []
+    final = cfg.OFFSETS[-1][0]
+    for g in select_grabs(days, source, instance):
+        if g["outcome"] == "failed":
+            continue                      # same rule as the numbers above: a failed grab earns no credit
+        p = db.row("SELECT id FROM probes WHERE grab_id=? AND label=? AND status='done'", (g["id"], final))
+        a = analyze(_cands(p["id"])) if p else None
+        if not a:
+            continue
+        best = a["best"]
+        top = max(b["rank"] for b in best.values())
+        left = {ix: b for ix, b in best.items() if ix not in drop}
+        new = max(b["rank"] for b in left.values()) if left else None
+        if new is not None and new >= top:
+            continue
+        def pick(group, rank):
+            ixs = sorted((ix for ix, b in group.items() if b["rank"] == rank), key=str.lower)
+            b = group[ixs[0]]
+            return {"title": b["title"], "quality": b["quality"], "score": b["cf"], "indexers": ixs}
+        row = {"grab_id": g["id"], "grabbed_at": g["grabbed_at"], "media_title": g["media_title"], "instance": g["instance"],
+               "best": pick(best, top), "instead": pick(left, new) if left else None}
+        if new is None:
+            row["kind"], key = "none", (0, 0, 0)
+        elif new[0] < top[0]:
+            row["kind"], key = "quality", (1, new[0] - top[0], new[1] - top[1])
+        else:
+            row["kind"], key = "score", (2, 0, new[1] - top[1])
+        rows.append((key, g["grabbed_at"], row))
+    rows.sort(key=lambda t: t[1], reverse=True)       # newest first within a severity
+    rows.sort(key=lambda t: t[0])                      # then worst loss first (stable)
+    return [r for _k, _t, r in rows]
+
 def drop_order(checks, names):
     """Backward elimination: repeatedly drop the indexer whose removal (on top of those already dropped) costs least.
     A good guide, not a proof; the last indexer is never dropped."""
@@ -210,5 +259,6 @@ def redundancy(days=90, source="all", instance="all", drop=()):
             "SELECT 1 FROM probes WHERE grab_id=? AND label=? AND status='done'", (g["id"], out["final_label"])))
     if drop and checks:
         out["custom"] = {"dropped": drop, "kept": [n for n in names if n not in drop],
-                         **cost_of_dropping(checks, drop), **explain_drop(checks, drop)}
+                         **cost_of_dropping(checks, drop), **explain_drop(checks, drop),
+                         "grabs": affected_grabs(days, source, instance, drop)}
     return out
