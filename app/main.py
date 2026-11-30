@@ -1,0 +1,578 @@
+import json, logging, os, re
+from datetime import datetime, timedelta, timezone
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
+import hashlib
+import urllib.parse
+import zoneinfo
+from . import analysis, arr as arrmod, auth, config as cfg, db, export, instances, settings, store, worker
+from .arr import Arr
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("indexwatch")
+
+class _HideSecrets(logging.Filter):
+    """Radarr/Sonarr send the webhook token in the address, and uvicorn's access log prints the whole address. Mask it, so
+    nobody leaks it by pasting their logs into a bug report."""
+    _tok = re.compile(r"([?&]token=)[^&\s\"']+", re.I)
+    def filter(self, record):
+        def clean(v): return self._tok.sub(r"\1***", v) if isinstance(v, str) else v
+        if isinstance(record.args, tuple):
+            record.args = tuple(clean(a) for a in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: clean(v) for k, v in record.args.items()}
+        if isinstance(record.msg, str):
+            record.msg = clean(record.msg)
+        return True
+
+for _name in ("uvicorn.access", "uvicorn.error", "httpx", "indexwatch"):
+    logging.getLogger(_name).addFilter(_HideSecrets())
+T = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
+T.env.filters["local"] = store.local          # UTC string from the DB -> configured timezone
+T.env.globals["tz_abbrev"] = store.tz_abbrev
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+def _asset_version():
+    h = hashlib.md5()
+    for n in ("app.css", "app.js"):
+        with open(os.path.join(STATIC_DIR, n), "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:10]
+
+T.env.globals["asset_v"] = _asset_version()      # changes when the stylesheet or script does, so browsers refetch
+
+def icon(name, cls=""):
+    """Inline SVG icon from the sprite in _icons.html. Nothing is fetched from anywhere."""
+    c = f"ic ic-{name} {cls}".strip()
+    return Markup(f'<svg class="{c}" aria-hidden="true" focusable="false"><use href="#i-{name}"/></svg>')
+
+T.env.globals["icon"] = icon
+logging.Formatter.converter = staticmethod(lambda secs: datetime.fromtimestamp(secs, store.TZ).timetuple())  # local log times
+CLIENTS = {}  # slot ("radarr", "radarr2", "sonarr3"...) -> Arr
+
+def reload_clients(sync=True):
+    """Make the running clients match the instances in the database, without a restart."""
+    want = {i["slot"]: i for i in settings.instances()}
+    for slot in list(CLIENTS):
+        i, c = want.get(slot), CLIENTS[slot]
+        if not i or i["url"] != c.url or i["key"] != c.key:
+            CLIENTS.pop(slot, None)
+            c.close()
+    for slot, i in want.items():
+        if slot not in CLIENTS:
+            CLIENTS[slot] = Arr(i["app"], slot, i["url"], i["key"])
+    if sync:
+        worker.request_sync()
+
+@asynccontextmanager
+async def lifespan(app):
+    db.init()
+    note = settings.bootstrap_from_env()
+    if note:
+        log.info("first start: %s. From now on the settings in the database are used and the environment is ignored.", note)
+    settings.apply()
+    insts = settings.instances()
+    reload_clients(sync=False)
+    log.info("configured: %s", ", ".join(f"{i['slot']} ({i['name']})" for i in insts) or "no instances yet")
+    if not auth.has_password():
+        log.info("no dashboard password is set: open the dashboard in a browser to set one")
+    worker.start(CLIENTS)
+    yield
+    worker.stop.set()
+    db.checkpoint()
+
+app = FastAPI(lifespan=lifespan, title="IndexWatch", docs_url=None, redoc_url=None, openapi_url=None)
+
+class _Static(StaticFiles):
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "public, max-age=86400"
+        return r
+
+app.mount("/static", _Static(directory=STATIC_DIR), name="static")
+
+# ---- access control: everything needs the dashboard password except /health, the webhooks (own token) and the login pages
+def _is_api(path):
+    return path.startswith("/api/") or path.startswith("/export/")
+
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    path = request.url.path
+    if path == "/health" or path.startswith("/webhook/") or path.startswith("/static/"):   # static files are the look of the page, nothing private
+        return await call_next(request)
+    if not auth.has_password():
+        if path == "/setup":
+            return await call_next(request)
+        if _is_api(path):
+            return JSONResponse({"error": "set a dashboard password first"}, status_code=401)
+        return RedirectResponse("/setup", status_code=303)
+    if path == "/setup":
+        return RedirectResponse("/", status_code=303)
+    if path == "/login" or auth.valid_session(request.cookies.get(auth.COOKIE, "")):
+        return await call_next(request)
+    if _is_api(path):
+        return JSONResponse({"error": "login required"}, status_code=401)
+    nxt = urllib.parse.quote(path + (("?" + request.url.query) if request.url.query else ""), safe="/")
+    return RedirectResponse(f"/login?next={nxt}", status_code=303)
+
+async def _form(request):
+    body = (await request.body()).decode("utf-8", "replace")
+    return {k: v[0] for k, v in urllib.parse.parse_qs(body, keep_blank_values=True).items()}
+
+def _start_session(request, to="/"):
+    r = RedirectResponse(to, status_code=303)
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    r.set_cookie(auth.COOKIE, auth.make_session(), max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=secure)
+    return r
+
+@app.get("/setup")
+def setup_page(request: Request):
+    return T.TemplateResponse(request, "setup.html", {"bare": True, "error": None})
+
+@app.post("/setup")
+async def setup_submit(request: Request):
+    f = await _form(request)
+    pw, again = f.get("password", ""), f.get("again", "")
+    err = (f"The password must be at least {auth.MIN_LEN} characters." if len(pw) < auth.MIN_LEN
+           else "The two entries do not match." if pw != again else None)
+    if err:
+        return T.TemplateResponse(request, "setup.html", {"bare": True, "error": err}, status_code=400)
+    auth.set_password(pw)
+    log.info("dashboard password set")
+    return _start_session(request, "/wizard/stack")
+
+@app.get("/login")
+def login_page(request: Request, next: str = "/"):
+    return T.TemplateResponse(request, "login.html", {"bare": True, "error": None, "next": auth.safe_next(next)})
+
+@app.post("/login")
+async def login_submit(request: Request):
+    f = await _form(request)
+    nxt = auth.safe_next(f.get("next", "/"))
+    wait = auth.locked_for()
+    if wait:
+        return T.TemplateResponse(request, "login.html", {"bare": True, "next": nxt,
+                                  "error": f"Too many wrong passwords. Try again in {wait} seconds."}, status_code=429)
+    if auth.check_password(f.get("password", "")):
+        auth.record_success()
+        return _start_session(request, nxt)
+    auth.record_failure()
+    log.warning("failed dashboard login from %s", request.client.host if request.client else "?")
+    return T.TemplateResponse(request, "login.html", {"bare": True, "next": nxt, "error": "Wrong password."}, status_code=401)
+
+@app.post("/logout")
+def logout():
+    r = RedirectResponse("/login", status_code=303)
+    r.delete_cookie(auth.COOKIE)
+    return r
+
+def _grab_from_webhook(src, inst, p):
+    rel = p.get("release") or {}
+    common = dict(source=src, instance=inst, download_id=p.get("downloadId"), release_title=rel.get("releaseTitle"),
+                  indexer=rel.get("indexer"), size=rel.get("size"), quality=rel.get("quality"),
+                  cf_score=rel.get("customFormatScore"), grabbed_at=store.iso(store.now()))
+    if src == "radarr":
+        m = p.get("movie") or {}
+        if not m.get("id"):
+            return None
+        return {**common, "kind": "single", "media_id": m["id"], "media_title": f"{m.get('title')} ({m.get('year')})"}
+    eps, s = p.get("episodes") or [], p.get("series") or {}
+    if not eps or not eps[0].get("id"):
+        return None
+    if len(eps) > 1:
+        t = f"{s.get('title')} S{(eps[0].get('seasonNumber') or 0):02d} pack ({len(eps)} episodes)"
+        return {**common, "kind": "pack", "media_id": eps[0]["id"], "media_title": t}
+    return {**common, "kind": "single", "media_id": eps[0]["id"],
+            "media_title": f"{s.get('title')} {store.ep_label(eps[0])}"}
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+def _auth(token):
+    if cfg.WEBHOOK_TOKEN and token != cfg.WEBHOOK_TOKEN:
+        raise HTTPException(401, "bad token")
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
+
+def _slot_for(app_name, label):
+    """/webhook/radarr2 uses the slot. The older /webhook/<app>/<name> form still works: it matches the slot or the display name."""
+    c = CLIENTS.get(label)
+    if c and c.app == app_name:
+        return label
+    for i in settings.instances():
+        if i["app"] == app_name and _norm(i["name"]) == _norm(label):
+            return i["slot"]
+    return None
+
+async def _handle(slot, request):
+    c = CLIENTS.get(slot)
+    if not c:
+        raise HTTPException(404, f"no configured instance '{slot}' (configured: {', '.join(sorted(CLIENTS)) or 'none'})")
+    p = await request.json()
+    settings.put("wh_seen_" + slot, store.iso(store.now()))
+    if p.get("eventType") == "Grab":
+        g = _grab_from_webhook(c.app, c.name, p)
+        if g:
+            gid, gat, _ = store.upsert_grab(g)
+            store.schedule_probes(gid, gat, g["kind"])
+    return {"ok": True}
+
+# /webhook/radarr, /webhook/radarr2 ... /webhook/sonarr4 : one URL per slot, unaffected by display-name changes
+@app.post("/webhook/{slot}")
+async def webhook_slot(slot: str, request: Request, token: str = ""):
+    _auth(token)
+    return await _handle(slot, request)
+
+# older form: /webhook/radarr/ClientB
+@app.post("/webhook/{app_name}/{label}")
+async def webhook_named(app_name: str, label: str, request: Request, token: str = ""):
+    _auth(token)
+    slot = _slot_for(app_name, label)
+    if not slot:
+        raise HTTPException(404, f"no configured {app_name} instance matching '{label}'")
+    return await _handle(slot, request)
+
+# ---- instances page
+FLASH = {"added": "Added {name}. Its recent history is being read now.", "saved": "Saved {name}.", "enabled": "{name} is enabled.",
+         "disabled": "{name} is disabled. Its history is kept and checks due meanwhile wait for it to come back.",
+         "removed": "Removed {name}. Its history stays, under that name."}
+
+def _inst_page(request, status=200, **extra):
+    base = settings.get("public_url") or str(request.base_url).rstrip("/")
+    ctx = {"instances": [{**i, "status": worker.STATUS.get(i["slot"])} for i in instances.all_view()],
+           "token": cfg.WEBHOOK_TOKEN, "base": base, "base_saved": bool(settings.get("public_url")), "error": None, "form": {}, "form_for": None, "test": None,
+           "test_for": None, "flash": None, "allow_anyway": False}
+    ctx.update(extra)
+    return T.TemplateResponse(request, "instances.html", ctx, status_code=status)
+
+def _done(code, slot):
+    return RedirectResponse(f"/instances?done={code}&slot={urllib.parse.quote(slot)}", status_code=303)
+
+@app.get("/instances")
+def instances_page(request: Request, done: str = "", slot: str = ""):
+    row = db.row("SELECT name FROM instances WHERE slot=?", (slot,)) if slot else None
+    flash = FLASH[done].format(name="\u201c" + row["name"] + "\u201d") if done in FLASH and row else None
+    return _inst_page(request, flash=flash)
+
+async def _save(request, slot=None):
+    f = await _form(request)
+    wiz = f.get("wizard") == "1"      # added from the setup guide: stay in the guide
+    def page(status=200, **kw):
+        return _wizard_page(request, "connect", status, **kw) if wiz else _inst_page(request, status, **kw)
+    action = f.get("action", "save")
+    v, err = instances.validate(f.get("app", ""), f.get("name", ""), f.get("url", ""), f.get("api_key", ""), slot)
+    which = slot or "add"
+    if err:
+        return page(400, error=err, form=f, form_for=which)
+    res = arrmod.test_connection(v["app"], v["url"], v["key"])
+    if action == "test":
+        return page(form=f, form_for=which, test=res, test_for=which)
+    if not res["ok"] and action != "save_anyway":
+        return page(400, error="Could not save yet: " + res["message"], form=f, form_for=which, allow_anyway=True)
+    if slot:
+        instances.update(slot, v)
+        new = slot
+    else:
+        new = instances.add(v)
+    reload_clients()
+    log.info("instance %s %s", new, "updated" if slot else "added")
+    if wiz:
+        return RedirectResponse(f"/wizard/connect?added={urllib.parse.quote(new)}", status_code=303)
+    return _done("saved" if slot else "added", new)
+
+@app.post("/instances/add")
+async def instances_add(request: Request):
+    return await _save(request)
+
+@app.post("/instances/{slot}/edit")
+async def instances_edit(request: Request, slot: str):
+    if not db.row("SELECT 1 FROM instances WHERE slot=? AND removed=0", (slot,)):
+        raise HTTPException(404)
+    return await _save(request, slot)
+
+@app.post("/instances/{slot}/test")
+def instances_test(request: Request, slot: str):
+    r = db.row("SELECT * FROM instances WHERE slot=? AND removed=0", (slot,))
+    if not r:
+        raise HTTPException(404)
+    return _inst_page(request, test=arrmod.test_connection(r["app"], r["url"], r["api_key"]), test_for=slot)
+
+@app.post("/instances/{slot}/toggle")
+def instances_toggle(slot: str):
+    r = db.row("SELECT enabled FROM instances WHERE slot=? AND removed=0", (slot,))
+    if not r:
+        raise HTTPException(404)
+    instances.set_enabled(slot, not r["enabled"])
+    reload_clients()
+    return _done("disabled" if r["enabled"] else "enabled", slot)
+
+@app.post("/instances/{slot}/remove")
+def instances_remove(slot: str):
+    if not db.row("SELECT 1 FROM instances WHERE slot=? AND removed=0", (slot,)):
+        raise HTTPException(404)
+    instances.remove(slot)
+    reload_clients()
+    log.info("instance %s removed", slot)
+    return _done("removed", slot)
+
+# ---- first-start setup guide (every step can be skipped; it can be reopened from Settings)
+WIZARD_STEPS = ("stack", "connect", "webhooks", "timezone", "done")   # step 1 is the password page (/setup)
+
+def _wizard_page(request, step, status=200, **extra):
+    base = settings.get("public_url") or str(request.base_url).rstrip("/")
+    insts = []
+    for i in instances.all_view():
+        seen = settings.get("wh_seen_" + i["slot"])
+        insts.append({**i, "status": worker.STATUS.get(i["slot"]), "seen": seen,
+                      "hook": f"{base}/webhook/{i['slot']}" + (f"?token={urllib.parse.quote(cfg.WEBHOOK_TOKEN)}" if cfg.WEBHOOK_TOKEN else "")})
+    ctx = {"bare": True, "step": step, "n": WIZARD_STEPS.index(step) + 2, "total": len(WIZARD_STEPS) + 1, "instances": insts,
+           "base": base, "base_saved": bool(settings.get("public_url")), "v": settings.current(), "zones": sorted(zoneinfo.available_timezones()),
+           "tz_now": store.tz_abbrev(), "defaults": settings.defaults(), "error": None, "errors": {}, "form": {}, "form_for": None,
+           "test": None, "test_for": None, "allow_anyway": False, "flash": None, "tz_saved": settings.get("tz_chosen") == "1"}
+    added = request.query_params.get("added")
+    if added:
+        row = db.row("SELECT name FROM instances WHERE slot=?", (added,))
+        if row:
+            ctx["flash"] = f"Added \u201c{row['name']}\u201d. Its recent history is being read now."
+    ctx.update(extra)
+    return T.TemplateResponse(request, "wizard.html", ctx, status_code=status)
+
+@app.get("/wizard")
+def wizard_start():
+    return RedirectResponse("/wizard/stack", status_code=303)
+
+@app.get("/wizard/status.json")
+def wizard_status():
+    out = {}
+    for i in instances.all_view():
+        seen = settings.get("wh_seen_" + i["slot"])
+        out[i["slot"]] = {"seen": seen, "local": (store.local(seen) + " " + store.tz_abbrev()) if seen else None}
+    return out
+
+@app.get("/wizard/{step}")
+def wizard_step(request: Request, step: str):
+    if step not in WIZARD_STEPS:
+        raise HTTPException(404)
+    return _wizard_page(request, step)
+
+@app.post("/wizard/webhooks")
+async def wizard_webhooks(request: Request):
+    f = await _form(request)
+    clean, errors = settings.validate({**settings.current(), "public_url": f.get("public_url", "")})
+    errors = {k: v for k, v in errors.items() if k == "public_url"}
+    if errors:
+        return _wizard_page(request, "webhooks", 400, errors=errors, v={**settings.current(), "public_url": f.get("public_url", "")})
+    settings.save({"public_url": clean["public_url"]})
+    return RedirectResponse("/wizard/webhooks?saved=1", status_code=303)
+
+@app.post("/wizard/timezone")
+async def wizard_timezone(request: Request):
+    f = await _form(request)
+    clean, errors = settings.validate({**settings.current(), "tz": f.get("tz", "")})
+    errors = {k: v for k, v in errors.items() if k == "tz"}
+    if errors:
+        return _wizard_page(request, "timezone", 400, errors=errors, v={**settings.current(), "tz": f.get("tz", "")})
+    settings.save({"tz": clean["tz"]})
+    settings.put("tz_chosen", "1")
+    return RedirectResponse("/wizard/done", status_code=303)
+
+# ---- settings page
+SETTINGS_FLASH = {"saved": "Settings saved. They are already in effect.", "defaults": "The tuning settings were put back to their defaults.",
+                  "token": "A new webhook token was created. Update the webhook address in every Radarr and Sonarr (copy it from the Instances page)."}
+
+def _settings_page(request, status=200, **extra):
+    ctx = {"v": settings.current(), "errors": {}, "flash": None, "need_confirm": False, "start": "", "defaults_confirm": False, "defaults_error": None, "token": cfg.WEBHOOK_TOKEN,
+           "zones": sorted(zoneinfo.available_timezones()), "tz_now": store.tz_abbrev(), "defaults": settings.defaults()}
+    ctx.update(extra)
+    return T.TemplateResponse(request, "settings.html", ctx, status_code=status)
+
+@app.get("/settings")
+def settings_page(request: Request, done: str = ""):
+    return _settings_page(request, flash=SETTINGS_FLASH.get(done))
+
+# Each section of the Settings page is its own form and saves on its own. A post without a section (older callers) saves everything it carries.
+SETTINGS_SECTIONS = {"checks": ("probe_offsets", "min_sample"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",),
+                     "rejections": ("ignorable_rejections",), "webhooks": ("public_url",)}
+SETTINGS_FIELDS = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections", "tz", "public_url")
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    f = await _form(request)
+    sec = f.get("section", "")
+    fields = SETTINGS_SECTIONS.get(sec)
+    if fields:   # only this section's values change; everything else keeps what is stored
+        clean, errors = settings.validate({**settings.current(), **{k: f.get(k, "") for k in fields}})
+        errors = {k: v for k, v in errors.items() if k in fields}
+        clean = {k: clean[k] for k in fields if k in clean}
+    else:
+        clean, errors = settings.validate(f)
+    shown = {**settings.current(), **{k: f.get(k, "") for k in (fields or SETTINGS_FIELDS)}}
+    allview = f.get("view") == "all"      # saved from the "All settings" view: stay there
+    start = "all" if allview else (sec if fields else "")
+    if errors:
+        return _settings_page(request, 400, v=shown, errors=errors, start=start)
+    if "probe_offsets" in clean and clean["probe_offsets"] != settings.get("probe_offsets") and not f.get("confirm_offsets"):
+        return _settings_page(request, 400, v=shown, need_confirm=True, start=start or "checks",
+                              errors={"probe_offsets": "Changing the check times only affects new grabs. Tick the box below to confirm."})
+    settings.save(clean)
+    log.info("settings saved%s", f" ({sec})" if fields else "")
+    return RedirectResponse("/settings?done=saved" + ("#all" if allview else f"#{sec}" if fields else ""), status_code=303)
+
+@app.post("/settings/defaults")
+async def settings_defaults(request: Request):
+    f = await _form(request)
+    clean, errors = settings.validate({**settings.current(), **settings.defaults()})
+    if clean["probe_offsets"] != settings.get("probe_offsets") and not f.get("confirm_offsets"):
+        return _settings_page(request, 400, start="all" if f.get("view") == "all" else "defaults", defaults_confirm=True,
+                              defaults_error="Putting the defaults back would change the check times, which only affects new grabs. "
+                                             "Tick the box next to Restore defaults to confirm.")
+    settings.save({k: clean[k] for k in settings.TUNING})
+    return RedirectResponse("/settings?done=defaults#" + ("all" if f.get("view") == "all" else "defaults"), status_code=303)
+
+@app.post("/settings/token")
+async def settings_token(request: Request):
+    f = await _form(request)
+    settings.regenerate_token()
+    log.info("webhook token regenerated")
+    return RedirectResponse("/settings?done=token#" + ("all" if f.get("view") == "all" else "token"), status_code=303)
+
+EXPORT_FILES = {"grabs.csv": "text/csv", "candidates.csv": "text/csv", "indexers.csv": "text/csv",
+                "dictionary.txt": "text/plain", "all.zip": "application/zip"}
+
+def _filters(days, source, instance):
+    return dict(days=max(1, min(days, 3650)), source=source if source in ("radarr", "sonarr") else "all",
+                instance=instance)
+
+@app.get("/export")
+def export_page(request: Request, days: int = 90, source: str = "all", instance: str = "all"):
+    names = store.client_names()
+    f = _filters(days, source, instance)
+    n = len(analysis.select_grabs(**f))
+    return T.TemplateResponse(request, "export.html", {**f, "names": names, "n_grabs": n})
+
+@app.get("/export/{name}")
+def export_file(name: str, days: int = 90, source: str = "all", instance: str = "all"):
+    if name not in EXPORT_FILES:
+        raise HTTPException(404)
+    files = export.build_all(**_filters(days, source, instance))
+    stamp = store.now().astimezone(store.TZ).strftime("%Y%m%d")
+    body = export.build_zip(files) if name == "all.zip" else files[name].encode("utf-8")
+    return Response(body, media_type=EXPORT_FILES[name],
+                    headers={"Content-Disposition": f'attachment; filename="indexwatch-{stamp}-{name}"'})
+
+@app.get("/redundancy")
+def redundancy_page(request: Request, days: int = 90, source: str = "all", instance: str = "all",
+                    drop: list[str] = Query(default=[])):
+    f = _filters(days, source, instance)
+    return T.TemplateResponse(request, "redundancy.html", {**f, "names": store.client_names(),
+                                                           "r": analysis.redundancy(drop=drop, **f)})
+
+@app.get("/api/redundancy.json")
+def redundancy_json(days: int = 90, source: str = "all", instance: str = "all", drop: list[str] = Query(default=[])):
+    return analysis.redundancy(drop=drop, **_filters(days, source, instance))
+
+@app.get("/api/report.json")
+def report_json(days: int = 90, source: str = "all", instance: str = "all"):
+    return analysis.build_report(days, source, instance)
+
+@app.get("/")
+def index(request: Request, days: int = 90, source: str = "all", instance: str = "all"):
+    names = store.client_names()
+    return T.TemplateResponse(request, "index.html", {"r": analysis.build_report(days, source, instance), "days": days,
+                                                      "source": source, "instance": instance, "names": names,
+                                                      "n_instances": len(CLIENTS)})
+
+GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "indexer": "g.indexer COLLATE NOCASE",
+              "score": "g.cf_score", "outcome": "g.outcome"}
+GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored")
+GRAB_PAGE_SIZES = (50, 100, 250)
+
+def _local_day_utc(day, plus=0):
+    """'2026-11-29' in the display timezone -> the UTC timestamp where that day starts (plus N days). None if not a date."""
+    try:
+        d = datetime.strptime(day, "%Y-%m-%d") + timedelta(days=plus)
+    except ValueError:
+        return None
+    return store.iso(d.replace(tzinfo=store.TZ).astimezone(timezone.utc))
+
+@app.get("/grabs")
+def grabs(request: Request):
+    qp = request.query_params
+    q = (qp.get("q") or "").strip()[:200]
+    outcome = qp.get("outcome", "all") if qp.get("outcome") in GRAB_OUTCOMES else "all"
+    indexer, inst = (qp.get("indexer") or "")[:200], (qp.get("instance") or "")[:100]
+    d_from = qp.get("from", "") if _local_day_utc(qp.get("from", "")) else ""
+    d_to = qp.get("to", "") if _local_day_utc(qp.get("to", "")) else ""
+    sort = qp.get("sort") if qp.get("sort") in GRAB_SORTS else "when"
+    desc = qp.get("dir") != "asc"
+    try:
+        per = int(qp.get("per", 50))
+    except ValueError:
+        per = 50
+    per = per if per in GRAB_PAGE_SIZES else 50
+    try:
+        page = max(1, int(qp.get("page", 1)))
+    except ValueError:
+        page = 1
+    where, args = [], []
+    for term in q.split():   # every word must appear in the title, the release name or the indexer
+        like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("(g.media_title LIKE ? ESCAPE '\\' OR g.release_title LIKE ? ESCAPE '\\' OR g.indexer LIKE ? ESCAPE '\\')")
+        args += [like, like, like]
+    if outcome != "all": where.append("g.outcome=?"); args.append(outcome)
+    if indexer: where.append("g.indexer=?"); args.append(indexer)
+    if inst: where.append("g.instance=?"); args.append(inst)
+    if d_from: where.append("g.grabbed_at>=?"); args.append(_local_day_utc(d_from))
+    if d_to: where.append("g.grabbed_at<?"); args.append(_local_day_utc(d_to, 1))
+    w = (" WHERE " + " AND ".join(where)) if where else ""
+    total = db.row("SELECT COUNT(*) n FROM grabs g" + w, args)["n"]
+    pages = max(1, -(-total // per)); page = min(page, pages)
+    order = f"{GRAB_SORTS[sort]} {'DESC' if desc else 'ASC'}, g.id DESC"
+    rows = db.rows(f"SELECT g.* FROM grabs g{w} ORDER BY {order} LIMIT ? OFFSET ?", args + [per, (page - 1) * per])
+    names = store.instance_names()
+    by_grab = {}
+    if rows:   # the checks of every grab on this page, in one query
+        ids = [g["id"] for g in rows]
+        for p in db.rows(f"SELECT grab_id,label,status FROM probes WHERE grab_id IN ({','.join('?' * len(ids))}) ORDER BY due_at", ids):
+            by_grab.setdefault(p["grab_id"], []).append(p)
+    for g in rows:
+        g["instance_name"] = names.get(g["instance"], g["instance"])
+        g["probes"] = by_grab.get(g["id"], [])
+    all_inst = [r["instance"] for r in db.rows("SELECT DISTINCT instance FROM grabs")]
+    f = {"q": q, "outcome": outcome, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per}
+    filtered = bool(q or outcome != "all" or indexer or inst or d_from or d_to)
+
+    def url(**over):   # this view's address with some parameters changed; defaults and blanks are left out
+        d = {**f, **over}
+        keep = {k: v for k, v in d.items() if v not in ("", None) and not (k == "outcome" and v == "all") and not (k == "sort" and v == "when")
+                and not (k == "dir" and v == "desc") and not (k == "per" and v == 50) and not (k == "page" and v == 1)}
+        return "/grabs" + ("?" + urllib.parse.urlencode(keep) if keep else "")
+    return T.TemplateResponse(request, "grabs.html", {"url": url,
+        "grabs": rows, "f": f, "total": total, "page": page, "pages": pages, "filtered": filtered,
+        "first": (page - 1) * per + 1 if total else 0, "last": min(page * per, total), "sizes": GRAB_PAGE_SIZES,
+        "indexers": [r["indexer"] for r in db.rows("SELECT DISTINCT indexer FROM grabs WHERE indexer IS NOT NULL AND indexer<>'' ORDER BY indexer COLLATE NOCASE")],
+        "instances": sorted(((i, names.get(i, i)) for i in all_inst), key=lambda x: x[1].lower()), "outcomes": GRAB_OUTCOMES})
+
+@app.get("/grabs/{gid}")
+def grab(request: Request, gid: int):
+    g = db.row("SELECT * FROM grabs WHERE id=?", (gid,))
+    if not g:
+        raise HTTPException(404)
+    g["instance_name"] = store.instance_names().get(g["instance"], g["instance"])
+    probes = db.rows("SELECT * FROM probes WHERE grab_id=? ORDER BY due_at", (gid,))
+    for p in probes:
+        c = db.rows("SELECT * FROM candidates WHERE probe_id=? ORDER BY quality_weight DESC, cf_score DESC", (p["id"],))
+        for x in c:
+            x["rejections"] = json.loads(x["rejections"] or "[]")
+            x["eligible"] = not x["is_pack"] and analysis.eligible(x["rejections"], cfg.IGNORABLE)
+        p["cands"], p["a"] = c, analysis.analyze(c)
+        for x in c:
+            if x["is_pack"]:
+                x["rejections"] = x["rejections"] + ["(pack / multi-episode: not compared)"]
+    return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes})

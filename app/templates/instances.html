@@ -1,0 +1,70 @@
+{% extends "base.html" %}{% block body %}
+{% macro fields(f, slot, new) %}
+<div class="fields">
+{% if new %}<label class="field">Type
+<select name="app">{% for v,l in (('radarr','Radarr'),('sonarr','Sonarr')) %}<option value="{{v}}" {{'selected' if f.get('app')==v}}>{{l}}</option>{% endfor %}</select></label>{% endif %}
+<label class="field"><span>Name <span class="hint">(just a label, any text, can be changed later)</span></span>
+<input type="text" name="name" value="{{ f.get('name','') }}" maxlength="60" placeholder="e.g. Client A" autocomplete="off"></label>
+<label class="field">Address
+<input type="text" name="url" value="{{ f.get('url','') }}" placeholder="http://192.168.1.10:7878" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label class="field"><span>API key {% if not new %}<span class="hint">(leave blank to keep the current one)</span>{% endif %}</span>
+<input type="password" name="api_key" value="" autocomplete="off" placeholder="{{ 'unchanged' if not new else 'From Settings, General in Radarr or Sonarr' }}"></label>
+</div>
+<div class="actions">
+<button type="submit" name="action" value="test">Test connection</button>
+<button type="submit" name="action" value="save" class="primary">{{ 'Add instance' if new else 'Save' }}</button>
+{% if allow_anyway and form_for == (slot or 'add') %}<button type="submit" name="action" value="save_anyway">Save anyway</button>{% endif %}
+</div>
+{% endmacro %}
+{% macro result(t) %}<p class="{{ 'test-ok' if t.ok else 'test-bad' }}" role="status">{{ icon('ok' if t.ok else 'warn','ic18') }}<span>{{ t.message }}</span></p>{% endmacro %}
+<div class="head">
+<h1>Instances</h1>
+<p class="note">The Radarr and Sonarr instances IndexWatch watches. Each keeps its own history. Renaming changes only the label; the ID next to the name (like <code>radarr2</code>) is permanent and is what the webhook address uses.</p>
+</div>
+{% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p>{{flash}}</p></div>{% endif %}
+{% if error and form_for %}<div class="callout bad" role="alert">{{ icon('warn') }}<p>{{error}}</p></div>{% endif %}
+<p class="note small">Webhook addresses below use the address set in <a href="/settings#webhooks">Settings &rarr; Webhooks</a>{% if not base_saved %} (none saved yet, so the address from your browser is used){% endif %}.</p>
+{% for i in instances %}
+<article class="card inst" id="inst-{{i.slot}}">
+<div class="inst-main">
+<div class="inst-top">
+<div>
+<div class="inst-name"><h2>{{i.name}}</h2> <span class="tag line">{{ i.app|capitalize }} &middot; {{i.slot}}</span>
+{% if not i.enabled %}<span class="pill">{{ icon('pause','ic15') }}<span>disabled</span></span>
+{% elif i.status and i.status.ok %}<span class="pill keep">{{ icon('ok','ic15') }}<span>last sync {{ i.status.at|local }} {{ tz_abbrev() }}</span></span>
+{% elif i.status %}<span class="pill drop">{{ icon('error','ic15') }}<span>sync failed</span></span>
+{% else %}<span class="pill">{{ icon('clock','ic15') }}<span>not synced yet</span></span>{% endif %}</div>
+<p class="inst-meta"><span class="mono">{{i.url}}</span> &middot; key <span class="mono">{{i.key_mask}}</span> &middot; <span class="num">{{i.n_grabs}}</span> grab{{ '' if i.n_grabs==1 else 's' }} recorded</p>
+</div>
+<div class="actions">
+<form method="post" action="/instances/{{i.slot}}/test"><button type="submit">Test connection</button></form>
+<form method="post" action="/instances/{{i.slot}}/toggle"><button type="submit">{{ 'Disable' if i.enabled else 'Enable' }}</button></form>
+</div>
+</div>
+{% if i.enabled and i.status and not i.status.ok %}<div class="callout bad" role="status">{{ icon('warn') }}<p>{{i.status.error}}</p></div>{% endif %}
+{% if test_for == i.slot %}{{ result(test) }}{% endif %}
+</div>
+<div class="disc">
+<details {{ 'open' if form_for == i.slot }}><summary><span>Edit</span>{{ icon('chevron','ic18') }}</summary>
+<div class="body"><form method="post" action="/instances/{{i.slot}}/edit">{{ fields(form if form_for == i.slot else {'name': i.name, 'url': i.url}, i.slot, false) }}</form></div></details>
+<details><summary><span>Webhook address</span>{{ icon('chevron','ic18') }}</summary>
+<div class="body">
+<p class="note small">In {{ i.app|capitalize }}: Settings, Connect, + , Webhook. Method POST, trigger <b>On Grab</b> only.{% if not token %} No webhook token is set, so none is added.{% endif %}</p>
+<div class="whrow"><input id="wh-{{i.slot}}" class="whurl" type="text" readonly aria-label="Webhook address for {{i.name}}" value="{{base}}/webhook/{{i.slot}}{{ '?token=' ~ (token|urlencode) if token }}">
+<button type="button" data-copy="wh-{{i.slot}}">{{ icon('copy','ic18') }}<span>Copy</span></button></div>
+</div></details>
+<details><summary><span>Remove&hellip;</span>{{ icon('chevron','ic18') }}</summary>
+<div class="body">
+<p class="note small">IndexWatch stops using this instance and forgets its address and API key. Its {{i.n_grabs}} recorded grab{{ '' if i.n_grabs==1 else 's' }} and their results stay in your data and exports under the name <b>{{i.name}}</b>. It cannot be re-added to the same history: adding it again creates a new instance.</p>
+<form method="post" action="/instances/{{i.slot}}/remove"><button type="submit" class="drop">Yes, remove {{i.name}}</button></form>
+</div></details>
+</div>
+</article>
+{% else %}
+<div class="callout">{{ icon('info') }}<p>No instances yet. Add your first Radarr or Sonarr below.</p></div>
+{% endfor %}
+<details class="card inst addwrap" {{ 'open' if (not instances) or form_for == 'add' }}><summary style="min-height:56px"><b>Add an instance</b>{{ icon('chevron','ic18') }}</summary>
+<div class="body"><form method="post" action="/instances/add">{{ fields(form if form_for == 'add' else {}, none, true) }}</form>
+{% if test and test_for == 'add' %}{{ result(test) }}{% endif %}</div>
+</details>
+{% endblock %}

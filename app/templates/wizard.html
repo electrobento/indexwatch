@@ -1,0 +1,132 @@
+{% extends "base.html" %}{% block title %}Setup guide &middot; IndexWatch{% endblock %}{% block body %}
+{% macro err(k) %}{% if errors.get(k) %}<span class="err" role="alert">{{ icon('error','ic15') }}<span>{{ errors[k] }}</span></span>{% endif %}{% endmacro %}
+{% macro nav(back, nxt, nxt_label='Continue', nxt_ok=true, skip=true) %}
+<div class="wiz-nav">
+  {% if back %}<a class="btn" href="{{back}}">Back</a>{% else %}<span></span>{% endif %}
+  <div class="actions">
+    {% if skip and nxt %}<a class="skip" href="{{nxt}}">Skip this step</a>{% endif %}
+    {% if nxt and nxt_ok %}<a class="btn primary" href="{{nxt}}">{{nxt_label}}</a>{% elif nxt %}<span class="btn primary off" aria-disabled="true">{{nxt_label}}</span>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+<div class="wiz">
+<header class="wiz-top">
+  <div class="brand">{{ icon('brand') }}<span>IndexWatch</span></div>
+  {% if step != 'done' %}<a class="skip" href="/">Skip the setup guide</a>{% endif %}
+</header>
+<p class="wiz-step" id="wiz-step">Step {{n}} of {{total}}</p>
+<div class="wiz-bar" role="progressbar" aria-valuemin="1" aria-valuemax="{{total}}" aria-valuenow="{{n}}" aria-labelledby="wiz-step">{% for i in range(1,total+1) %}<span class="{{ 'on' if i<=n }}"></span>{% endfor %}</div>
+
+{% if step == 'stack' %}
+<section class="card wiz-card" aria-labelledby="wh">
+  <h1 id="wh">Set up your indexers first</h1>
+  <p>IndexWatch measures how much each of your Usenet indexers contributes. After every grab it asks Radarr or Sonarr to search again, then compares what each indexer offered. For that to work, <strong>Radarr and Sonarr must see your indexers as separate entries, one per indexer.</strong> Any of these three setups does that:</p>
+  <details class="how" open><summary><span>Prowlarr</span>{{ icon('chevron','ic18') }}</summary><div class="body"><ol>
+    <li>Add your indexers in Prowlarr.</li>
+    <li>In Prowlarr go to <b>Settings &rarr; Apps</b> and add each Radarr and Sonarr you use. Choose <b>Full Sync</b>.</li>
+    <li>Prowlarr then creates one entry per indexer in each app, and keeps their priorities in step with its own.</li></ol></div></details>
+  <details class="how"><summary><span>NZBHydra2</span>{{ icon('chevron','ic18') }}</summary><div class="body"><ol>
+    <li>Add your indexers in NZBHydra2.</li>
+    <li>In its <b>Config</b>, use the button that configures NZBHydra in Sonarr or Radarr (&ldquo;Configure NZBHydra in&hellip;&rdquo;).</li>
+    <li>Choose the option that adds <b>one entry for every configured indexer</b>, not a single entry. Repeat for each Radarr and Sonarr.</li></ol></div></details>
+  <details class="how"><summary><span>Directly in Radarr and Sonarr</span>{{ icon('chevron','ic18') }}</summary><div class="body"><ol>
+    <li>In each app go to <b>Settings &rarr; Indexers &rarr; +</b> and choose <b>Newznab</b>.</li>
+    <li>Add every indexer with its own address and API key.</li></ol></div></details>
+  <div class="callout warn">{{ icon('warn') }}<p><strong>Avoid one combined entry.</strong> If NZBHydra2 is added once, standing in for all your indexers, Radarr and Sonarr may not report which indexer a release came from, and Hydra may merge identical releases before IndexWatch sees them. IndexWatch could then not tell your indexers apart reliably.</p></div>
+  <div class="callout">{{ icon('info') }}<div class="stack-sm"><p><strong>Optional: set priorities, cheapest first.</strong> Radarr and Sonarr use an indexer's priority only as a tiebreaker, when two releases are otherwise equal (1 is highest, 50 is lowest, 25 is the default). With your cheapest indexer first, IndexWatch's Grabs and Import rate columns show what each indexer delivers when it is not the cheaper choice.</p>
+  <p>IndexWatch works without this. The check-based columns (Decisive, Top-ranked, Offered results) do not depend on priorities.</p></div></div>
+  {{ nav(none, '/wizard/connect', 'I have done this', true, true) }}
+</section>
+
+{% elif step == 'connect' %}
+<section class="card wiz-card" aria-labelledby="wh">
+  <h1 id="wh">Connect Radarr and Sonarr</h1>
+  <p>Add every Radarr and Sonarr you want watched. Each keeps its own history, and you can add more later on the Instances page. You need at least one.</p>
+  {% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p>{{flash}}</p></div>{% endif %}
+  {% if instances %}<ul class="wiz-list" aria-label="Instances added so far">{% for i in instances %}<li>
+    <span class="nm">{{i.name}}</span> <span class="tag line">{{ i.app|capitalize }} &middot; {{i.slot}}</span>
+    {% if i.status and i.status.ok %}<span class="pill keep">{{ icon('ok','ic15') }}<span>connected</span></span>{% elif i.status %}<span class="pill drop">{{ icon('error','ic15') }}<span>sync failed</span></span>{% else %}<span class="pill">{{ icon('clock','ic15') }}<span>connecting&hellip;</span></span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+  {% if error %}<div class="callout bad" role="alert">{{ icon('warn') }}<p>{{error}}</p></div>{% endif %}
+  <form method="post" action="/instances/add" class="wiz-form"><input type="hidden" name="wizard" value="1">
+    <h2>{{ 'Add another' if instances else 'Add your first' }} instance</h2>
+    <label class="field">Type<select name="app">{% for v,l in (('radarr','Radarr'),('sonarr','Sonarr')) %}<option value="{{v}}" {{'selected' if form.get('app')==v}}>{{l}}</option>{% endfor %}</select></label>
+    <label class="field"><span>Name <span class="hint">(just a label for you, for example &ldquo;Movies&rdquo; or &ldquo;4K TV&rdquo;)</span></span>
+      <input type="text" name="name" value="{{ form.get('name','') }}" maxlength="60" autocomplete="off"></label>
+    <label class="field"><span>Address <span class="hint">(inside Docker, &ldquo;localhost&rdquo; means IndexWatch itself: use the container name on a shared network, like <code>http://radarr:7878</code>, or the host&rsquo;s IP and port)</span></span>
+      <input type="text" name="url" value="{{ form.get('url','') }}" placeholder="http://radarr:7878" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="field"><span>API key <span class="hint">(in Radarr or Sonarr: <b>Settings &rarr; General &rarr; API Key</b>)</span></span>
+      <input type="password" name="api_key" value="" autocomplete="off"></label>
+    <div class="actions"><button type="submit" name="action" value="test">Test connection</button><button type="submit" name="action" value="save" class="primary">Add instance</button>
+    {% if allow_anyway %}<button type="submit" name="action" value="save_anyway">Add anyway</button>{% endif %}</div>
+    {% if test %}<p class="{{ 'test-ok' if test.ok else 'test-bad' }}" role="status">{{ icon('ok' if test.ok else 'warn','ic18') }}<span>{{ test.message }}</span></p>{% endif %}
+  </form>
+  {{ nav('/wizard/stack', '/wizard/webhooks', 'Continue', instances|length > 0, true) }}
+  {% if not instances %}<p class="note small">Add at least one instance to continue, or skip this step and add it later on the Instances page.</p>{% endif %}
+</section>
+
+{% elif step == 'webhooks' %}
+<section class="card wiz-card" aria-labelledby="wh">
+  <h1 id="wh">Tell Radarr and Sonarr to notify IndexWatch</h1>
+  <p>IndexWatch finds new grabs by reading history every few minutes. A webhook tells it the moment a grab happens, so the early check starts on time. Do this once for each instance.</p>
+  <form method="post" action="/wizard/webhooks" class="wiz-form">
+    <h2>1. The address IndexWatch is reached at</h2>
+    <label class="field" for="w-url"><span>Address Radarr and Sonarr use to reach IndexWatch <span class="hint">(this is not the address you type in your browser unless they match)</span></span>
+    <input id="w-url" class="mono" type="text" name="public_url" value="{{ v.public_url or base }}" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" {% if errors.get('public_url') %}aria-invalid="true"{% endif %}>
+    {{ err('public_url') }}</label>
+    <p class="note small">If Radarr/Sonarr and IndexWatch share a Docker network, use the container name and the <em>inside</em> port, usually <code>http://indexwatch:8080</code>. Otherwise use your host&rsquo;s address and the published port, for example <code>http://192.168.1.10:8088</code>.{% if request.query_params.get('saved') %} <strong>Saved.</strong>{% endif %}</p>
+    <div class="actions"><button type="submit">Save address</button></div>
+  </form>
+  <div class="wiz-form" id="wiz-hooks">
+    <h2>2. Add the webhook in each app</h2>
+    {% if not instances %}<div class="callout warn">{{ icon('warn') }}<p>No instances yet. Go back and add one, then return here.</p></div>{% endif %}
+    {% for i in instances %}
+    <div class="hook" data-slot="{{i.slot}}">
+      <div class="hook-head"><span class="nm">{{i.name}}</span> <span class="tag line">{{ i.app|capitalize }}</span></div>
+      <ol>
+        <li>In {{ i.app|capitalize }} open <b>Settings &rarr; Connect &rarr; + &rarr; Webhook</b>.</li>
+        <li>Name it <b>IndexWatch</b>. Tick <b>On Grab</b> only. Leave the others off.</li>
+        <li>Paste this as the <b>URL</b> and set the method to <b>POST</b>:
+          <div class="whrow"><input id="hook-{{i.slot}}" class="whurl" type="text" readonly value="{{i.hook}}" aria-label="Webhook address for {{i.name}}"><button type="button" data-copy="hook-{{i.slot}}">{{ icon('copy','ic18') }}<span>Copy</span></button></div></li>
+        <li>Save, then press <b>Test</b>. The check below turns green when IndexWatch receives it.</li>
+      </ol>
+      <p class="hook-status {{ 'got' if i.seen }}" role="status" aria-live="polite">{% if i.seen %}{{ icon('ok','ic18') }}<span>Received at {{ i.seen|local }} {{ tz_abbrev() }}.</span>{% else %}{{ icon('clock','ic18') }}<span>Waiting for a test from {{i.name}}&hellip;</span>{% endif %}</p>
+    </div>
+    {% endfor %}
+    <p class="note small">The address contains a secret token, so treat it like a password. Not working? Check that the address in step 1 can be reached from Radarr/Sonarr. You can skip this and rely on the history sync, but early checks can then be missed.</p>
+  </div>
+  {{ nav('/wizard/connect', '/wizard/timezone', 'Continue', true, true) }}
+</section>
+
+{% elif step == 'timezone' %}
+<section class="card wiz-card" aria-labelledby="wh">
+  <h1 id="wh">Timezone and check times</h1>
+  <form method="post" action="/wizard/timezone" class="wiz-form">
+    <label class="field" for="wiz-tz"><span>Your timezone <span class="hint">(times on the pages and in the log use it; the database always stores UTC)</span></span>
+    <input id="wiz-tz" class="mid mono" type="text" name="tz" value="{{ v.tz }}" list="zones" autocomplete="off" spellcheck="false" data-detect="{{ '0' if tz_saved else '1' }}" {% if errors.get('tz') %}aria-invalid="true"{% endif %}>
+    <datalist id="zones">{% for z in zones %}<option value="{{z}}">{% endfor %}</datalist>
+    {{ err('tz') }}</label>
+    <p class="note small" id="wiz-tz-note" hidden>Filled in from your browser. Change it if that is not right.</p>
+    <div class="actions"><button type="submit" class="primary">Save and continue</button></div>
+  </form>
+  <div class="callout">{{ icon('info') }}<div class="stack-sm"><p><strong>How the checks work.</strong> After each grab, IndexWatch asks Radarr/Sonarr to search again at <b>{{ v.probe_offsets }}</b> (the first is the <em>early</em> check, the last is the <em>final</em> check that verdicts use). Verdicts appear once there are <b>{{ v.min_sample }}</b> final checks.</p>
+  <p>The defaults suit most people. You can change them later under Settings &rarr; Checks.</p></div></div>
+  <div class="wiz-nav"><a class="btn" href="/wizard/webhooks">Back</a><div class="actions"><a class="skip" href="/wizard/done">Skip this step</a></div></div>
+</section>
+
+{% else %}
+<section class="card wiz-card" aria-labelledby="wh">
+  <h1 id="wh">You&rsquo;re set up</h1>
+  <ul class="wiz-sum">
+    {% for i in instances %}<li>{{ icon('ok' if (i.status and i.status.ok) else 'clock','ic18') }}<span><b>{{i.name}}</b> ({{ i.app|capitalize }}): {% if i.status and i.status.ok %}connected{% elif i.status %}could not sync, see the Instances page{% else %}connecting&hellip;{% endif %}{% if i.seen %}; webhook received{% else %}; no webhook received yet{% endif %}</span></li>
+    {% else %}<li>{{ icon('warn','ic18') }}<span>No Radarr or Sonarr instance yet. Add one on the Instances page.</span></li>{% endfor %}
+    <li>{{ icon('ok','ic18') }}<span>Timezone: {{ v.tz }}</span></li>
+  </ul>
+  <div class="callout">{{ icon('info') }}<div class="stack-sm"><p><strong>What happens next.</strong> IndexWatch is reading each instance&rsquo;s recent history now (up to {{ v.backfill_days }} days). Every new grab gets an early check and a final check, so the Indexers page fills in as grabs happen.</p>
+  <p>Verdicts need {{ v.min_sample }} final checks, so expect to wait a while, depending on how much you download. Early on, the page shows &ldquo;Not enough data&rdquo;.</p>
+  <p>To run this guide again, open <b>Settings</b> and choose <b>Setup guide</b>.</p></div></div>
+  <div class="callout warn">{{ icon('warn') }}<p><strong>Keep it internal.</strong> IndexWatch is for your home network only. Do not port-forward it or put it on the public internet. To use it away from home, connect to your network with a VPN.</p></div>
+  <div class="wiz-nav"><a class="btn" href="/wizard/timezone">Back</a><div class="actions"><a class="btn primary" href="/">Open the dashboard</a></div></div>
+</section>
+{% endif %}
+</div>
+{% endblock %}

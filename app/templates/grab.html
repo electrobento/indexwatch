@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block body %}
+{% macro verdict(p) %}{% if p.status=='error' %}Check failed: {{p.error}}
+{%- elif p.status!='done' %}Not run yet (due {{ p.due_at|local }} {{ tz_abbrev() }}).
+{%- elif not p.cands %}No results returned.
+{%- elif not p.a %}No eligible results.
+{%- elif p.a.decisive %}Decisive: <b>{{p.a.top[0]}}</b>{% if p.a.sole_source %} was the only indexer with an eligible result.{% elif p.a.gap_cf is not none %}, leading by {{p.a.gap_cf}} points.{% else %}, ahead on quality tier.{% endif %}
+{%- else %}Shared top rank: {{ p.a.top|join(', ') }}.{% endif %}{% endmacro %}
+{% macro status(p) %}<span class="tag {{ 'warn' if p.status=='error' }}">{{ icon({'done':'check','error':'warn'}.get(p.status,'clock'),'ic15') }}<span>{{p.status}}</span></span>{% endmacro %}
+{% set oicon = {'imported':'ok','failed':'error','ignored':'minus','pending':'clock'} %}
+<div class="head">
+<a class="back" href="/grabs">{{ icon('back','ic18') }}<span>Back to grabs</span></a>
+<h1>{{g.media_title}}</h1>
+<p class="relname">{{g.release_title}}</p>
+<div class="meta">
+<span class="tag line">{{g.instance_name}}{% if g.instance_name != g.source %} ({{g.source}}){% endif %}</span>
+<span>Grabbed from <strong>{{g.indexer}}</strong></span>
+<span class="num">{{g.grabbed_at|local}} {{ tz_abbrev() }}</span>
+<span>Score <strong class="num">{{ ('+' ~ g.cf_score) if g.cf_score is not none and g.cf_score > 0 else g.cf_score }}</strong></span>
+<span class="oc">Outcome: <span class="pill {{ 'keep' if g.outcome=='imported' else ('drop' if g.outcome=='failed' else '') }}">{{ icon(oicon.get(g.outcome,'clock'),'ic15') }}<span>{{ g.outcome|capitalize }}</span></span></span>
+</div>
+{% if g.kind=='pack' %}<p class="note small">Season pack or multi-episode release: recorded but not compared.</p>{% endif %}
+{% if g.outcome=='failed' %}<p class="note small">Failed grabs do not count toward indexer results. The retry for the same episode stands in for it.</p>{% endif %}
+</div>
+{% if probes %}<section class="card sum" aria-labelledby="sum-h"><h2 id="sum-h">Check summary</h2>
+{% for p in probes %}<div class="sum-row {{ 'muted' if p.status!='done' }}">
+<div class="who"><a href="#check-{{p.label}}">{{p.label}} check</a> {{ status(p) }}</div>
+<p>{{ verdict(p) }}</p></div>{% endfor %}
+</section>{% endif %}
+{% for p in probes %}
+<section class="chk-sec" id="check-{{p.label}}" aria-labelledby="h-{{p.label}}">
+<div class="chk-title"><h2 id="h-{{p.label}}">{{p.label}} check</h2> {{ status(p) }}</div>
+{% if p.status=='error' %}<p class="note">{{p.error}}</p>
+{% elif not p.cands %}<p class="note">{{ 'No results returned.' if p.status=='done' else 'Not run yet (due ' ~ (p.due_at|local) ~ ' ' ~ tz_abbrev() ~ ').' }}</p>
+{% else %}
+<p class="note">{{ verdict(p) }}</p>
+<div class="scroll"><table class="cards">
+<thead><tr><th class="l" style="width:18%">Indexer</th><th class="l">Release</th><th class="l" style="width:14%">Quality</th><th style="width:8%">Score</th><th class="l" style="width:22%">Rejections</th></tr></thead>
+<tbody>{% for c in p.cands %}{% set top = p.a and c.indexer in p.a.top and c.cf_score==p.a.best[c.indexer].cf %}<tr class="{{ 'dim' if not c.eligible }} {{ 'is-top' if top }}">
+<td class="name {{ 'top' if top }}">{{c.indexer}}{% if top %} <span class="tag pri">Top</span>{% endif %}</td>
+<td class="wrap"><span class="lbl">Release</span>{{c.title}}</td><td class="l"><span class="lbl">Quality</span>{{c.quality}}</td><td><span class="lbl">Score</span>{{ ('+' ~ c.cf_score) if c.cf_score is not none and c.cf_score > 0 else c.cf_score }}</td>
+<td class="wrap plain l"><span class="lbl">Rejections</span>{{ c.rejections|join('; ') or 'none' }}</td></tr>{% endfor %}</tbody>
+</table></div>{% endif %}
+</section>{% endfor %}{% endblock %}

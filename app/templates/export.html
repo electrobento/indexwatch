@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% block body %}
+<div class="head">
+<h1>Export data</h1>
+<p class="note">CSV files for spreadsheets or AI analysis. They contain no titles, filenames, release names, GUIDs or download ids, so what you downloaded can't be read from them.
+The same release offered by several indexers is linked with a salted one-way key. Times are UTC. Instance names are exported as you named them, so use neutral names if client identity matters.</p>
+</div>
+{% set q = '?days=' ~ days ~ '&source=' ~ source ~ '&instance=' ~ (instance|urlencode) %}
+<section class="card pad-lg stack" aria-label="Export filters">
+<form class="filters" method="get" style="border:0;padding:0">
+<label>Apps
+<select name="source" onchange="this.form.submit()">
+{% for v,l in (('all','Radarr + Sonarr'),('radarr','Radarr only'),('sonarr','Sonarr only')) %}<option value="{{v}}" {{'selected' if v==source}}>{{l}}</option>{% endfor %}
+</select></label>
+<label>Client
+<select name="instance" onchange="this.form.submit()">
+<option value="all" {{'selected' if instance=='all'}}>All clients</option>
+{% for n in names %}<option value="{{n}}" {{'selected' if n==instance}}>{{n}}</option>{% endfor %}
+</select></label>
+<label>Window
+<select name="days" onchange="this.form.submit()">
+{% for d in (7,30,90,180,365,3650) %}<option value="{{d}}" {{'selected' if d==days}}>{{ 'all time' if d==3650 else 'last ' ~ d ~ ' days' }}</option>{% endfor %}
+</select></label>
+<noscript><button>Apply</button></noscript>
+</form>
+<p class="note"><b class="num">{{n_grabs}}</b> grabs match these filters.</p>
+<div class="actions"><a class="btn primary" href="/export/all.zip{{q}}">{{ icon('zip','ic18') }}<span>Download everything (.zip)</span></a></div>
+</section>
+<section class="stack-sm" aria-labelledby="files-h"><h2 id="files-h">Individual files</h2>
+<div class="files">
+<div class="f"><a href="/export/grabs.csv{{q}}">{{ icon('download','ic18') }}<span>grabs.csv</span></a><p class="note">One row per grab: indexer, outcome, and what the early and final checks found (decisive or tied, score lead).</p></div>
+<div class="f"><a href="/export/candidates.csv{{q}}">{{ icon('download','ic18') }}<span>candidates.csv</span></a><p class="note">One row per release each indexer offered at each check, linked by grab_id, with an anonymous release_key.</p></div>
+<div class="f"><a href="/export/indexers.csv{{q}}">{{ icon('download','ic18') }}<span>indexers.csv</span></a><p class="note">The indexer table from the dashboard, as numbers.</p></div>
+<div class="f"><a href="/export/dictionary.txt{{q}}">{{ icon('download','ic18') }}<span>dictionary.txt</span></a><p class="note">Plain-language description of every column. Give it to an AI along with the CSVs.</p></div>
+</div></section>
+{% endblock %}

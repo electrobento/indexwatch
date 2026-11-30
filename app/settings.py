@@ -1,0 +1,151 @@
+"""Settings and instances live in the database. The environment is read exactly once, on the first start, to import an
+existing setup; after that the database is the only source of truth."""
+import logging, os, re, secrets
+from zoneinfo import ZoneInfo
+from . import arr, config as cfg, db, store
+
+log = logging.getLogger("indexwatch")
+
+def get(k, default=None):
+    r = db.row("SELECT v FROM settings WHERE k=?", (k,))
+    return r["v"] if r else default
+
+def put(k, v):
+    db.run("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, str(v)))
+
+def instances():
+    """Enabled instances that have a URL and an API key: what the worker and webhooks use."""
+    return [{"app": r["app"], "slot": r["slot"], "name": r["name"], "url": r["url"], "key": r["api_key"]}
+            for r in db.rows("SELECT * FROM instances WHERE enabled=1 AND removed=0 AND url<>'' AND api_key<>'' ORDER BY slot")]
+
+def bootstrap_from_env():
+    """First start only: copy an existing environment-variable setup into the database. Returns a short summary or None."""
+    if get("env_imported"):
+        return None
+    env_inst = cfg.env_instances()
+    for i in env_inst:
+        db.run("INSERT INTO instances(slot,app,name,url,api_key,enabled) VALUES(?,?,?,?,?,1) "
+               "ON CONFLICT(slot) DO UPDATE SET app=excluded.app, name=excluded.name, url=excluded.url, "
+               "api_key=excluded.api_key, enabled=1, removed=0", (i["slot"], i["app"], i["name"], i["url"], i["key"]))
+    for key, (var, default) in cfg.SETTING_ENV.items():
+        put(key, os.environ.get(var, default))
+    # An existing setup keeps its token exactly as it was, so webhooks already configured in Radarr/Sonarr keep working.
+    # A brand-new install gets a random one.
+    token = os.environ.get("WEBHOOK_TOKEN", "") if env_inst else secrets.token_urlsafe(16)
+    put("webhook_token", token)
+    put("env_imported", "1")
+    return f"imported {len(env_inst)} instance(s) and the settings from the environment"
+
+def apply():
+    """Load the stored settings into the running configuration. Safe to call again after a change."""
+    def num(key, cast, fallback):
+        try:
+            return cast(get(key, cfg.SETTING_ENV[key][1]))
+        except (TypeError, ValueError):
+            log.warning("setting %s has an invalid value; using %s", key, fallback)
+            return fallback
+    try:
+        offs = [(o.strip(), cfg._dur(o)) for o in get("probe_offsets", "5m,24h").split(",") if o.strip()]
+    except (KeyError, ValueError):
+        offs = []
+    if offs:
+        cfg.OFFSETS = offs
+    else:
+        log.warning("setting probe_offsets is invalid; keeping the previous check times")
+    cfg.SYNC_MINUTES = num("sync_minutes", float, cfg.SYNC_MINUTES)
+    cfg.BACKFILL_DAYS = num("backfill_days", int, cfg.BACKFILL_DAYS)
+    cfg.MIN_SAMPLE = num("min_sample", int, cfg.MIN_SAMPLE)
+    cfg.IGNORABLE = [s.strip().lower() for s in (get("ignorable_rejections", "") or "").split(",") if s.strip()]
+    cfg.WEBHOOK_TOKEN = get("webhook_token", "") or ""
+    store.set_tz(get("tz", "UTC"))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Editing settings from the browser
+# ---------------------------------------------------------------------------------------------------------------------
+TUNING = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections")
+_DUR = re.compile(r"^(\d+(?:\.\d+)?)([smhd])$")
+
+def current():
+    """Stored values as the form shows them."""
+    d = {k: get(k, cfg.SETTING_ENV[k][1]) for k in cfg.SETTING_ENV}
+    d["probe_offsets"] = ", ".join(x.strip() for x in d["probe_offsets"].split(",") if x.strip())
+    d["ignorable_rejections"] = "\n".join(x.strip() for x in d["ignorable_rejections"].split(",") if x.strip())
+    d["public_url"] = get("public_url", "")
+    return d
+
+def defaults():
+    d = {k: v[1] for k, v in cfg.SETTING_ENV.items() if k in TUNING}
+    d["probe_offsets"] = ", ".join(d["probe_offsets"].split(","))
+    d["ignorable_rejections"] = "\n".join(d["ignorable_rejections"].split(","))
+    return d
+
+def validate(f):
+    """f: raw form values. Returns (clean values as stored, {field: message}). Nothing is saved here."""
+    out, err = {}, {}
+    # check times
+    parts = [x.strip().lower() for x in re.split(r"[,\s]+", f.get("probe_offsets", "")) if x.strip()]
+    secs = []
+    for x in parts:
+        m = _DUR.match(x)
+        secs.append(float(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else None)
+    if not parts:
+        err["probe_offsets"] = "Enter at least one check time, for example 5m, 24h."
+    elif any(v is None for v in secs):
+        err["probe_offsets"] = "Use a number and a unit (m = minutes, h = hours, d = days), separated by commas, for example 5m, 24h."
+    elif len(parts) > 4:
+        err["probe_offsets"] = "Use at most four check times."
+    elif any(v < 60 or v > 30 * 86400 for v in secs):
+        err["probe_offsets"] = "Each check time must be between 1 minute and 30 days."
+    elif any(b <= a for a, b in zip(secs, secs[1:])):
+        err["probe_offsets"] = "List the check times from shortest to longest, without repeats."
+    else:
+        out["probe_offsets"] = ",".join(parts)
+    # numbers
+    def number(key, cast, lo, hi, label):
+        try:
+            v = cast((f.get(key) or "").strip())
+            if not lo <= v <= hi:
+                raise ValueError
+            out[key] = ("%g" % v) if cast is float else str(v)
+        except ValueError:
+            err[key] = f"{label} must be a number from {lo} to {hi}."
+    number("sync_minutes", float, 1, 1440, "The sync interval")
+    number("backfill_days", int, 1, 3650, "Backfill days")
+    number("min_sample", int, 1, 100000, "The minimum sample")
+    # ignored rejections
+    items = []
+    for x in re.split(r"[\n,]", f.get("ignorable_rejections", "")):
+        x = x.strip().lower()
+        if x and x not in items:
+            items.append(x)
+    if len(items) > 50 or any(len(x) > 80 for x in items):
+        err["ignorable_rejections"] = "Use at most 50 phrases of up to 80 characters each."
+    else:
+        out["ignorable_rejections"] = ",".join(items)
+    # timezone
+    tz = (f.get("tz") or "").strip().lstrip(":")
+    try:
+        if not tz:
+            raise ValueError
+        ZoneInfo(tz)
+        out["tz"] = tz
+    except Exception:
+        err["tz"] = "That is not a timezone name. Use the form Region/City, for example America/Denver or Europe/London."
+    # webhook address
+    u = (f.get("public_url") or "").strip().rstrip("/")
+    if u and not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", u, re.I):
+        err["public_url"] = "Enter an address starting with http:// or https://, or leave it blank to use the one from your browser."
+    else:
+        out["public_url"] = u
+    return out, err
+
+def save(clean):
+    for k, v in clean.items():
+        put(k, v)
+    apply()
+
+def regenerate_token():
+    put("webhook_token", secrets.token_urlsafe(16))
+    apply()
+    return cfg.WEBHOOK_TOKEN

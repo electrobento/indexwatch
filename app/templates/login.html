@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block body %}
+<div class="auth">
+<div class="brand">{{ icon('brand') }}<span>IndexWatch</span></div>
+<section class="card" aria-labelledby="login-h">
+<h1 id="login-h" style="font-size:20px;line-height:28px;letter-spacing:-.1px">Log in</h1>
+{% if error %}<div class="callout bad" role="alert">{{ icon('error') }}<p>{{error}}</p></div>{% endif %}
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{next}}">
+<label class="field" for="pw">Password
+<span class="pw"><input id="pw" name="password" type="password" autocomplete="current-password" autofocus required {% if error %}aria-invalid="true"{% endif %}>
+<button type="button" data-toggle-pw="pw" aria-label="Show password">{{ icon('eye','ic20 ic-eye') }}{{ icon('eyeoff','ic20 ic-eyeoff hide') }}</button></span></label>
+<button type="submit" class="primary" style="width:100%">Log in</button>
+</form>
+<p class="cmdnote">Forgot it? Run <code>docker exec -it &lt;container&gt; python -m app.reset_password</code>.</p>
+</section>
+</div>{% endblock %}

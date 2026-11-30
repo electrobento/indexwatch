@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block body %}
+<div class="auth">
+<div class="brand">{{ icon('brand') }}<span>IndexWatch</span></div>
+<div><p class="wiz-step" id="wiz-step">Step 1 of 6</p>
+<div class="wiz-bar" role="progressbar" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" aria-labelledby="wiz-step"><span class="on"></span><span></span><span></span><span></span><span></span><span></span></div></div>
+<section class="card" aria-labelledby="setup-h">
+<div class="stack-sm"><h1 id="setup-h" style="font-size:20px;line-height:28px;letter-spacing:-.1px">Welcome to IndexWatch</h1>
+<p class="note">IndexWatch shows which of your Usenet indexers are worth keeping. Setup takes a few minutes. Choose a password for this dashboard. You will need it every time you open it. There is no username.</p></div>
+<div class="callout warn">{{ icon('warn') }}<p><strong>Keep IndexWatch on your home network.</strong> It has one shared password, no HTTPS and no two-factor sign-in, and it stores your Radarr/Sonarr API keys, so do not expose it to the internet. To reach it away from home, use a VPN.</p></div>
+{% if error %}<div class="callout bad" role="alert">{{ icon('error') }}<p>{{error}}</p></div>{% endif %}
+<form method="post" action="/setup">
+<label class="field" for="pw">Password (at least 8 characters)
+<span class="pw"><input id="pw" name="password" type="password" autocomplete="new-password" minlength="8" autofocus required>
+<button type="button" data-toggle-pw="pw" aria-label="Show password">{{ icon('eye','ic20 ic-eye') }}{{ icon('eyeoff','ic20 ic-eyeoff hide') }}</button></span></label>
+<label class="field" for="pw2">Repeat the password
+<span class="pw"><input id="pw2" name="again" type="password" autocomplete="new-password" minlength="8" required>
+<button type="button" data-toggle-pw="pw2" aria-label="Show password">{{ icon('eye','ic20 ic-eye') }}{{ icon('eyeoff','ic20 ic-eyeoff hide') }}</button></span></label>
+<button type="submit" class="primary" style="width:100%">Set password and continue</button>
+</form>
+</section>
+</div>{% endblock %}

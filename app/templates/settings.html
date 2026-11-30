@@ -1,0 +1,129 @@
+{% extends "base.html" %}{% block body %}
+{% macro err(k) %}{% if errors.get(k) %}<span class="err" role="alert">{{ icon('error','ic15') }}<span>{{ errors[k] }}</span></span>{% endif %}{% endmacro %}
+<div class="head">
+<h1>Settings</h1>
+<p class="note">Changes take effect straight away. No restart is needed. Each section saves on its own. <a href="/wizard">Setup guide</a></p>
+</div>
+{% if flash %}<div class="callout ok" id="flash" role="status">{{ icon('ok') }}<p><strong>{{flash}}</strong></p></div>{% endif %}
+<div class="settings-grid" id="settings-root" data-start="{{ start }}">
+<aside aria-label="Settings sections"><nav class="sec-index" aria-label="Settings sections">
+<a href="#sec-checks" data-tab="checks">Checks</a>
+<a href="#sec-syncing" data-tab="syncing">Syncing</a>
+<a href="#sec-display" data-tab="display">Display</a>
+<a href="#sec-rejections" data-tab="rejections">Rejections to ignore</a>
+<a href="#sec-webhooks" data-tab="webhooks">Webhooks</a>
+<a href="#sec-token" data-tab="token">Webhook token</a>
+<a href="#sec-defaults" data-tab="defaults">Restore defaults</a>
+<span class="sep-line" role="separator"></span>
+<a href="#sec-checks" data-tab="all" class="all">All settings</a>
+</nav></aside>
+<div id="settings-panels">
+
+<section class="card form-card tabpanel" id="sec-checks" data-tab="checks" aria-labelledby="h-checks">
+<form method="post" action="/settings"><input type="hidden" name="section" value="checks">
+<div class="form-sec">
+  <h2 id="h-checks">Checks</h2>
+  <div class="row">
+  <label for="s-off">Check times after a grab</label>
+  <input id="s-off" class="mono" type="text" name="probe_offsets" value="{{ v.probe_offsets }}" autocomplete="off" spellcheck="false" {% if errors.get('probe_offsets') %}aria-invalid="true"{% endif %}>
+  {{ err('probe_offsets') }}
+  <p class="note">When to search again after each grab. Use m, h or d, shortest first, up to four. The first is the <em>early</em> check and the last is the <em>final</em> check that the verdicts use. Default: {{ defaults.probe_offsets }}.</p>
+  </div>
+  <div class="callout warn" style="max-width:560px">{{ icon('warn') }}<div class="stack-sm"><p><strong>Only new grabs use new times.</strong> Past checks keep their old labels, so after a change the verdicts count only grabs checked under the new labels.</p>
+  {% if need_confirm %}<label class="chkline"><input type="checkbox" name="confirm_offsets" value="1"><span>I understand: change the check times</span></label>{% endif %}</div></div>
+  <div class="row">
+  <label for="s-min">Minimum checks before verdicts show</label>
+  <input id="s-min" class="short num" type="number" name="min_sample" value="{{ v.min_sample }}" min="1" step="1" inputmode="numeric" {% if errors.get('min_sample') %}aria-invalid="true"{% endif %}>
+  {{ err('min_sample') }}
+  <p class="note">The Indexers page shows "Not enough data" until this many final checks exist. Default: {{ defaults.min_sample }}.</p>
+  </div>
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form></section>
+
+<section class="card form-card tabpanel" id="sec-syncing" data-tab="syncing" aria-labelledby="h-sync">
+<form method="post" action="/settings"><input type="hidden" name="section" value="syncing">
+<div class="form-sec">
+  <h2 id="h-sync">Syncing</h2>
+  <div class="row">
+  <label for="s-sync">How often to read Radarr/Sonarr history (minutes)</label>
+  <input id="s-sync" class="short num" type="number" name="sync_minutes" value="{{ v.sync_minutes }}" min="1" step="any" inputmode="decimal" {% if errors.get('sync_minutes') %}aria-invalid="true"{% endif %}>
+  {{ err('sync_minutes') }}
+  <p class="note">History is how grabs without a webhook are found and how imports and failures are learned. Default: {{ defaults.sync_minutes }}.</p>
+  </div>
+  <div class="row">
+  <label for="s-back">Days of history to read when an instance is first added</label>
+  <input id="s-back" class="short num" type="number" name="backfill_days" value="{{ v.backfill_days }}" min="1" step="1" inputmode="numeric" {% if errors.get('backfill_days') %}aria-invalid="true"{% endif %}>
+  {{ err('backfill_days') }}
+  <p class="note">Older grabs are recorded for the import and failure columns, but cannot be checked, because the search results of that day are gone. Applies to instances added from now on. Default: {{ defaults.backfill_days }}.</p>
+  </div>
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form></section>
+
+<section class="card form-card tabpanel" id="sec-display" data-tab="display" aria-labelledby="h-display">
+<form method="post" action="/settings"><input type="hidden" name="section" value="display">
+<div class="form-sec">
+  <h2 id="h-display">Display</h2>
+  <div class="row">
+  <label for="s-tz">Timezone</label>
+  <input id="s-tz" class="mid mono" type="text" name="tz" value="{{ v.tz }}" list="zones" autocomplete="off" spellcheck="false" placeholder="America/Denver" {% if errors.get('tz') %}aria-invalid="true"{% endif %}>
+  <datalist id="zones">{% for z in zones %}<option value="{{z}}">{% endfor %}</datalist>
+  {{ err('tz') }}
+  <p class="note">Times on the pages and in the log. Now showing {{ tz_now }}. The database always stores UTC.</p>
+  </div>
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form></section>
+
+<section class="card form-card tabpanel" id="sec-rejections" data-tab="rejections" aria-labelledby="h-rej">
+<form method="post" action="/settings"><input type="hidden" name="section" value="rejections">
+<div class="form-sec">
+  <div class="actions"><h2 id="h-rej">Rejections to ignore</h2><span class="tag adv">Advanced</span></div>
+  <div class="callout warn" style="max-width:560px">{{ icon('warn') }}<div class="stack-sm"><p><strong>Leave these alone unless you understand the impact.</strong> This list decides which search results count as eligible, so changing it changes every decisive, top-ranked and verdict number. Adding a phrase that is too broad can make results that Radarr/Sonarr truly rejected count anyway. If unsure, keep the defaults (you can put them back under Restore defaults).</p></div></div>
+  <div class="row">
+  <label for="s-ign">One phrase per line</label>
+  <textarea id="s-ign" name="ignorable_rejections" rows="10" spellcheck="false" {% if errors.get('ignorable_rejections') %}aria-invalid="true"{% endif %}>{{ v.ignorable_rejections }}</textarea>
+  {{ err('ignorable_rejections') }}
+  <p class="note">A search result Radarr/Sonarr rejected only for reasons containing one of these phrases still counts, because they describe your library (already in the queue, file already on disk), not the release or the indexer. Any other rejection, such as a size limit, a blocklist or the wrong episode, makes the result ineligible. IndexWatch applies no rules of its own.</p>
+  </div>
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form></section>
+
+<section class="card form-card tabpanel" id="sec-webhooks" data-tab="webhooks" aria-labelledby="h-wh">
+<form method="post" action="/settings"><input type="hidden" name="section" value="webhooks">
+<div class="form-sec">
+  <h2 id="h-wh">Webhooks</h2>
+  <div class="row">
+  <label for="s-url">Address Radarr and Sonarr use to reach IndexWatch</label>
+  <input id="s-url" class="mono" type="text" name="public_url" value="{{ v.public_url }}" placeholder="blank = use the address from your browser" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" {% if errors.get('public_url') %}aria-invalid="true"{% endif %}>
+  {{ err('public_url') }}
+  <p class="note">Used to build the webhook addresses on the Instances page. Usually <code>http://indexwatch:8080</code> when they share a Docker network, otherwise your host's address and port.</p>
+  </div>
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form></section>
+
+<section class="quiet tabpanel" id="sec-token" data-tab="token" aria-labelledby="h-token"><div class="qhead"><div class="stack-sm"><h2 id="h-token">Webhook token</h2>
+<p class="note small">Radarr and Sonarr send this token with every webhook so IndexWatch knows the message is genuine. It is part of each webhook address (see the Instances page).</p></div></div>
+<details><summary><span>Show token</span>{{ icon('chevron','ic18') }}</summary>
+  <div class="body"><div class="whrow"><input id="tok" class="whurl" type="text" readonly value="{{ token }}" aria-label="Current webhook token">
+  <button type="button" data-copy="tok">{{ icon('copy','ic18') }}<span>Copy</span></button></div></div>
+</details>
+<details><summary><span>Create a new token&hellip;</span>{{ icon('chevron','ic18') }}</summary>
+  <div class="body"><p class="note small">The old token stops working at once. Webhooks already set up in Radarr and Sonarr will be refused until you paste the new address into each one. Grabs are still found by the history sync meanwhile, but the early check can be missed.</p>
+  <form method="post" action="/settings/token"><button type="submit" class="drop">Yes, create a new token</button></form></div>
+</details></section>
+
+<section class="quiet tabpanel" id="sec-defaults" data-tab="defaults" aria-labelledby="h-defaults"><div class="qhead"><div class="stack-sm"><h2 id="h-defaults">Restore defaults</h2>
+<p class="note small">Puts the check times, minimum checks, sync interval, backfill days and ignored rejections back to their defaults. Timezone, address and webhook token are left alone.</p></div></div>
+<form method="post" action="/settings/defaults" class="body" style="padding:16px 24px;border-top:1px solid var(--line);background:var(--s-lowest)">
+  {% if defaults_error %}<div class="callout bad" role="alert">{{ icon('error') }}<p>{{ defaults_error }}</p></div>{% endif %}
+  {% if defaults_confirm %}<label class="chkline"><input type="checkbox" name="confirm_offsets" value="1"><span>I understand: change the check times</span></label>{% endif %}
+  <div class="actions"><button type="submit">Restore defaults</button></div>
+</form></section>
+
+</div>
+</div>
+{% endblock %}

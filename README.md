@@ -1,0 +1,210 @@
+# IndexWatch
+
+**Find out which of your Usenet indexers actually earn their keep.**
+
+IndexWatch watches your Radarr and Sonarr. After every grab it asks them to search again and records what each indexer offered, then tells you which indexers are **decisive** (the only one with the best release), which are **redundant**, and which are candidates to cancel, so you can stop paying for subscriptions you don't need.
+
+![The Indexers page: one row per indexer with grabs, import rate, decisive counts and a Keep / Drop candidate verdict](docs/screenshots/indexers.png)
+
+> [!WARNING]
+> **IndexWatch is for your home network only. Do not expose it to the public internet.**
+> It has one shared password, no HTTPS and no two-factor sign-in, it stores your Radarr/Sonarr API keys, and a stranger who can reach the login page can lock you out by guessing wrong. Do not port-forward it. To reach it away from home, connect to your network with a VPN (WireGuard, Tailscale or similar). Details are in [Security and privacy](#security-and-privacy).
+
+## What it tells you
+
+- **Decisive:** this indexer was the *only* one offering the top-ranked release. Zero over many grabs suggests it is redundant.
+- **Joint redundancy:** two indexers that always offer the same release each look unnecessary alone, but dropping both loses it. Tick the ones you are thinking of cancelling and see what you would have lost.
+- **Import and failure rates** per indexer, and a plain-language **Keep / Drop candidate** verdict.
+- **Every grab, searchable:** what was offered by whom, and why anything was rejected.
+- **Anonymised export** for asking an AI or a friend for a second opinion. Nothing that says what you download is included.
+
+It defers to Radarr/Sonarr entirely. IndexWatch applies no size, quality or language rules of its own, so anything they rejected for a real reason is ignored.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Joint redundancy: tick indexers to drop and see what would be lost](docs/screenshots/redundancy.png) | ![Grabs: search, filter and sort every grab](docs/screenshots/grabs.png) |
+| **Joint redundancy.** What you would lose by dropping indexers together. | **Grabs.** Search, filter, sort and page through the whole history. |
+| ![First-start setup guide](docs/screenshots/setup-guide.png) | ![Settings in dark mode](docs/screenshots/settings-dark.png) |
+| **Setup guide.** Walks you through the first start. | **Settings, dark mode.** Follows your system theme. |
+
+<p align="center"><img src="docs/screenshots/phone.png" alt="The Indexers page on a phone" width="320"></p>
+
+## What you need
+
+- **Radarr and/or Sonarr** (any current version; IndexWatch uses the v3 API they all share).
+- **Your indexers added to Radarr/Sonarr as separate entries, one per indexer.** This is the one thing that matters, because IndexWatch compares indexers by the names Radarr/Sonarr report. Any of these works:
+  - **Prowlarr:** Settings, Apps, add Radarr/Sonarr with Full Sync. Each indexer becomes its own entry and priorities carry over.
+  - **NZBHydra2:** in its config, use the button that configures NZBHydra in Radarr/Sonarr and choose **one entry for every configured indexer** (not a single entry).
+  - **Directly:** Radarr/Sonarr, Settings, Indexers, add each indexer yourself.
+
+  **Avoid a single combined entry** (for example NZBHydra2 added once for all indexers). Radarr/Sonarr may then not report which indexer a release came from, and Hydra may merge identical releases before IndexWatch sees them.
+- **Optional: priorities, cheapest first.** Radarr/Sonarr use an indexer's priority only as a tiebreaker (1 is highest, 50 lowest, 25 default). If your cheapest indexer has the best priority, the Grabs and Import rate columns show what each indexer delivers when it is not the cheaper choice. IndexWatch works without it, and the check-based columns do not depend on it.
+- A machine that runs Docker, on the same network as Radarr/Sonarr.
+
+## Quick start
+
+Save this as `docker-compose.yml` (or paste it into a Portainer stack's web editor):
+
+```yaml
+services:
+  indexwatch:
+    image: ghcr.io/electrobento/indexwatch:latest   # or pin a version, for example :0.1.0
+    container_name: indexwatch
+    restart: unless-stopped
+    ports:
+      - "8088:8080"            # to allow only this machine: "127.0.0.1:8088:8080"
+    volumes:
+      - indexwatch_data:/data
+    # To reach Radarr/Sonarr by container name, join their Docker network:
+    # networks: [arr]
+
+volumes:
+  indexwatch_data:
+
+# networks:
+#   arr:
+#     external: true
+#     name: YOUR_RADARR_NETWORK_NAME
+```
+
+```
+docker compose up -d
+```
+
+Open `http://your-docker-host:8088`. A short **setup guide** takes it from there: choose a password, check your indexer setup, connect Radarr/Sonarr (with a Test button), add the webhooks (it confirms when a test arrives) and pick your timezone. Every step can be skipped, and **Settings, Setup guide** runs it again. No environment variables are needed.
+
+If Radarr/Sonarr can't be reached by name, use the host's IP (`http://192.168.x.x:7878`) or join their Docker network (the commented `networks` lines above).
+
+**Images:** `latest` follows the newest release; `0.1.0` and `0.1` are pinned. Images are built for `amd64` and `arm64`.
+
+**Build it yourself:** clone this repository and run `docker compose -f docker-compose.build.yml up -d --build`.
+
+**Verdicts take time.** A verdict needs a minimum number of final checks (30 by default), and checks happen 5 minutes and 24 hours after each grab, so expect "Not enough data" for a while, depending on how much you download.
+
+## First start, login and where settings live
+
+- **Password:** the first time you open the dashboard it asks you to choose one (at least 8 characters, no username). After that every page, the JSON endpoints and the exports need it. `/health` and the webhooks do not (webhooks use their own token). After five wrong guesses in a row, logins are locked for 30 seconds, doubling each time up to 15 minutes.
+- **Forgot it?** `docker exec -it indexwatch python -m app.reset_password` sets a new one and signs everyone out.
+- **Settings live in the database**, edited on the Settings page, and take effect at once. A brand-new install starts with no instances and a random webhook token. (Very early versions were configured with environment variables such as `RADARR_URL`; if the first start finds those, it imports them once and ignores them afterwards.)
+
+## Instances (Radarr and Sonarr, one or many)
+
+The **Instances** page lists every Radarr and Sonarr IndexWatch watches. For each one you can:
+
+- **Add:** choose Radarr or Sonarr, give it a name (any text, just a label), its address (`http://host:7878`) and API key. *Test connection* asks the instance who it is and shows its version; it also catches a Sonarr address entered as Radarr, a rejected key, or a wrong port. Saving requires a passing test (with a *Save anyway* button if you know better). The instance starts working at once and its recent history is read straight away.
+- **Edit:** change the name, address or key (leave the key blank to keep it). History stays attached.
+- **Disable / enable:** a disabled instance stops syncing and checking, and nothing is lost. Checks that fell due while it was off are skipped when it comes back, because running them hours late would record them wrongly as "5m" checks.
+- **Remove:** forgets the address and key. The history and the name stay in your data and exports. Adding the same Radarr again creates a new instance.
+- **Webhook address:** shown for each instance with a *Copy* button. It is built from the address saved in **Settings, Webhooks** (blank means the address from your browser). If Radarr/Sonarr reach IndexWatch differently from your browser (usually `http://indexwatch:8080` on a shared Docker network), set that address there.
+
+In Radarr/Sonarr add the webhook under Settings, Connect, +, Webhook, method POST, trigger **On Grab** only, and use Test to confirm. Without the webhook, grabs are found by polling history every sync interval, which still works but can miss the early check.
+
+Single-episode Sonarr grabs get the same re-search and comparison as movies. **Season packs and multi-episode releases are recorded** (outcome and import rate, shown under *Packs*) **but not compared**, and pack results in the search are excluded when comparing single episodes.
+
+Each instance has an **ID** (`radarr`, `radarr2`, `sonarr`, ...), its permanent identity, and a **name**, which is only a label.
+
+- **History and webhook addresses belong to the ID.** Renaming changes only the label: nothing is re-imported or split.
+- **IDs are never reused,** not even after a removal, so old history can never be attributed to a different client.
+- **Client filter.** Instances that share a name are grouped, so naming a client's Radarr and Sonarr the same lets the dropdown show both together.
+- The older webhook form `/webhook/radarr/NAME` still works (it matches the ID or the name).
+
+Per-indexer numbers pool all instances by default; use the dropdowns to filter by app or client. Indexer names must match across instances to pool, which they do when the same Prowlarr or NZBHydra feeds all of them.
+
+## Grabs page
+
+Every grab IndexWatch has recorded, newest first, in pages of 50 (or 100 / 250). Search by title, release name or indexer (every word must match); open **Filters** for outcome, indexer, instance and date range (days follow your timezone setting); sort by any column heading, or with the Sort by / Order boxes on a phone. Everything is in the page address, so a filtered view can be bookmarked. "Entire history" means what IndexWatch has stored: an instance's older history is only read back as far as the "days of history" setting when it was added.
+
+## Settings
+
+The list on the left switches between sections (Checks, Syncing, Display, Rejections to ignore, Webhooks, Webhook token, Restore defaults); **All settings** at the bottom shows them all on one page. Each section has its own Save button and saves independently.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Check times | `5m, 24h` | When to search again after a grab (m/h/d, shortest first, up to four). First = early check, last = final check used by verdicts. Only new grabs use new times: past checks keep their old labels. |
+| Minimum checks | `30` | Final checks needed before verdicts show |
+| Sync interval | `5` min | How often Radarr/Sonarr history is read |
+| Backfill days | `90` | History read when an instance is first added |
+| Timezone | `UTC` | Times on the pages and in the log (the database always stays UTC) |
+| Rejections to ignore | library-state phrases | Rejections that only describe your library (already in the queue, file already on disk) and don't disqualify a result. Leave these alone unless you understand the impact. |
+| Address for webhooks | browser address | Used to build the webhook addresses on the Instances page |
+| Webhook token | random | Sent with every webhook; can be regenerated (then update the webhook in each Radarr/Sonarr) |
+
+*Restore defaults* resets the first five rows and leaves timezone, address and token alone.
+
+## Joint redundancy
+
+The **Redundancy** page answers "what would I lose if I dropped these indexers *together*?". The Indexers page judges each indexer alone, so two indexers that always offer the same release both look unnecessary, yet dropping both loses it.
+
+Tick the indexers you are thinking of **dropping** and click *Show what I would lose*. The result is in plain language: how many grabs would still have had their best release, how many would get a worse one (and how much worse), which dropped indexers had offered the lost releases, and whether the loss comes from ties among the dropped ones (each alone covered, the combination not). A line above the picker lists a set that can be dropped together with no measured loss.
+
+It uses each grab's final check and the same filters as the dashboard (apps, client, window). Season packs and failed downloads are not included: a failed grab earns no credit, and the retry (a new grab) stands for the episode. Failed grabs stay in the Grabs, Failed and Import rate columns, and in the export with their outcome. A JSON version is at `/api/redundancy.json` (repeat `drop=NAME` for each indexer). As with the verdicts, treat small samples (under the minimum-checks setting) as rough.
+
+## Exporting data for analysis
+
+**Export** in the menu downloads `grabs.csv`, `candidates.csv`, `indexers.csv`, a plain-language `dictionary.txt`, or everything as one `.zip`. The same app, client and window filters apply. Nothing that says what was downloaded is exported: no movie or show names, release names, filenames, GUIDs, download ids or Radarr/Sonarr ids. Rows use an anonymous `grab_id`. Releases offered by several indexers are linked by a salted one-way `release_key`, and raw rejection text is reduced to categories. Instance names are exported as you named them, so use neutral names if client identity matters. API keys are never exported. Give an AI the `.zip` (or the CSVs plus `dictionary.txt`) for a second opinion.
+
+## Reading the dashboard
+
+Hover, tap or keyboard-focus any column heading for an explanation of it. On phones each indexer appears as a card.
+
+- **Decisive (final):** this indexer alone offered the top-ranked release. Zero over many grabs suggests it's redundant.
+- **Decisive (early) but not final:** the indexer was fast, not unique. Other indexers caught up.
+- **Top-ranked:** offered the best release, possibly sharing it with others.
+- **Avg score lead:** how many custom format points it beat the next-best indexer by when decisive.
+- **Two time spans:** Grabs, Packs, Imported, Failed and Import rate cover every grab in the window, including history read when the app was set up. The check-based columns (Decisive, Top-ranked, Offered results, Avg score lead) only exist for grabs made while IndexWatch was running, because old search results can't be re-run.
+- **Grab page:** the top shows the result of every check (5m, 24h) in one place; the full result tables follow.
+- Verdicts are a prompt to look, not a command. Check the Grabs pages before dropping anything.
+
+## Security and privacy
+
+**Internal use only.** IndexWatch is designed for a trusted home network. Do not expose it to the public internet, with or without a reverse proxy in front. Reasons: a single shared password, no two-factor sign-in, no HTTPS of its own, and a login lockout that is global (anyone who can reach the login page can keep you locked out by guessing wrong). To use it away from home, connect to your network with a VPN. A reverse proxy with HTTPS on your own LAN is fine.
+
+- **What is stored, and where:** everything lives in the data volume (`/data`). It holds your Radarr/Sonarr **API keys in plain text** (IndexWatch has to send them), the dashboard password as a salted scrypt hash, and the webhook token. Treat the volume and any backup of it like a password file. The CSV exports never contain API keys, and API keys are never written to the logs.
+- **Logs:** the webhook token is part of the webhook address, so it would appear in the container's access log. IndexWatch masks it (`token=***`). Even so, read your logs before pasting them into a bug report.
+- **Cookies:** the session cookie is marked Secure automatically when served over HTTPS (including `X-Forwarded-Proto: https` from your proxy).
+- **Webhooks:** anyone who knows the webhook token can send fake events to IndexWatch. If it leaks, create a new one on Settings, Webhook token, and update the webhook address in each Radarr/Sonarr.
+- **No telemetry:** IndexWatch only talks to your Radarr and Sonarr. The pages load no outside fonts, scripts or images.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## Backups and upgrading
+
+The database runs in WAL mode, so `indexwatch.db` alone can be incomplete while the app is running. Stop the container first and copy the whole data volume, or copy `indexwatch.db`, `indexwatch.db-wal` and `indexwatch.db-shm` together. A clean stop folds everything into the main file.
+
+To upgrade, back up first, then `docker compose pull && docker compose up -d`. The database is upgraded in place on start. Changes between versions are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Known limits
+
+- Rank is (quality weight, custom format score), like Radarr's upgrade logic. Candidates rejected for reasons other than library state (blocklisted, wrong language, below minimum score) are excluded.
+- Failed downloads often come from your Usenet provider's retention or completion rather than the indexer.
+- Each check is a full multi-indexer search. Watch your indexers' API limits if you add many check times.
+- If the database can't be read at start (disk full, wrong permissions, damage), IndexWatch refuses to start and says why. It never moves or replaces the file. Free the disk space or fix the permissions and restart.
+- One shared dashboard password, no usernames and no HTTPS of its own: internal use only (see above).
+
+## Look and feel
+
+The pages use a calm "ledger" style with a light and a dark theme. IndexWatch follows your browser or system setting; the moon/sun button in the top bar switches it, and the choice is remembered in that browser. Everything is self-contained: the fonts and icons are bundled and no page loads anything from the internet.
+
+## Development
+
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## About this project
+
+IndexWatch was written almost entirely by AI (Anthropic's Claude), working from my requirements, design decisions and testing against my own Radarr/Sonarr/NZBHydra setup. I review what it produces and run it myself, but it has not had an independent code audit. Keep that in mind, especially around the [security notes](#security-and-privacy), and please report anything that looks wrong.
+
+## License
+
+IndexWatch is free software, released under the **GNU General Public License v3.0 only** (SPDX: `GPL-3.0-only`). The full text is in [LICENSE](LICENSE).
+
+## Third-party notices
+
+The interface bundles these, each with its own license text in this repository:
+
+- **Commissioner** typeface, copyright 2019 The Commissioner Project Authors, SIL Open Font License 1.1 (`app/static/fonts/Commissioner-OFL.txt`).
+- **Spline Sans Mono** typeface, copyright 2022 The Spline Sans Mono Project Authors, SIL Open Font License 1.1 (`app/static/fonts/SplineSansMono-OFL.txt`).
+- **Lucide** icons, copyright 2026 Lucide Icons and Contributors, ISC License (`app/static/Lucide-ISC-LICENSE.txt`).
+
+Python dependencies (FastAPI, Uvicorn, HTTPX, Jinja2, tzdata) are installed from PyPI at build time under their own licenses, all compatible with the GPL.

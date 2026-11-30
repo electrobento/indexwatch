@@ -1,0 +1,214 @@
+import json
+from collections import defaultdict
+from datetime import timedelta
+from . import config as cfg, db, store
+
+def eligible(rejections, ignorable):
+    """A candidate counts if every rejection is just about library state (queue, existing file...)."""
+    return all(any(s in r.lower() for s in ignorable) for r in rejections)
+
+def analyze(cands, ignorable=None):
+    """Which indexer(s) offered the best-ranked eligible release?
+    Rank = (quality weight, custom format score), matching how Radarr orders upgrades."""
+    ignorable = cfg.IGNORABLE if ignorable is None else ignorable
+    best = {}
+    for c in cands:
+        rej = json.loads(c["rejections"]) if isinstance(c["rejections"], str) else (c["rejections"] or [])
+        if c.get("is_pack") or not eligible(rej, ignorable) or not c.get("indexer"):
+            continue  # packs / multi-episode releases are not compared against single episodes
+        rank = (c["quality_weight"] or 0, c["cf_score"] or 0)
+        if c["indexer"] not in best or rank > best[c["indexer"]]["rank"]:
+            best[c["indexer"]] = {"rank": rank, "title": c["title"], "quality": c["quality"], "cf": rank[1]}
+    if not best:
+        return None
+    order = sorted(best.items(), key=lambda kv: kv[1]["rank"], reverse=True)
+    top_rank = order[0][1]["rank"]
+    top = [ix for ix, b in order if b["rank"] == top_rank]
+    others = [b for ix, b in order if b["rank"] != top_rank]
+    gap, qgap = None, False
+    if len(top) == 1 and others:
+        nxt = others[0]["rank"]
+        if nxt[0] == top_rank[0]:
+            gap = top_rank[1] - nxt[1]
+        else:
+            qgap = True
+    return {"best": dict(order), "present": [ix for ix, _ in order], "top": top,
+            "decisive": len(top) == 1, "sole_source": len(best) == 1, "gap_cf": gap, "quality_gap": qgap}
+
+def _cands(probe_id):
+    return db.rows("SELECT * FROM candidates WHERE probe_id=?", (probe_id,))
+
+def select_grabs(days, source="all", instance="all"):
+    since = store.iso(store.now() - timedelta(days=days))
+    q, args = "SELECT * FROM grabs WHERE grabbed_at>=?", [since]
+    if source in ("radarr", "sonarr"):
+        q, args = q + " AND source=?", args + [source]
+    if instance != "all":
+        slots = [r["slot"] for r in db.rows("SELECT slot FROM instances WHERE name=?", (instance,))]
+        if not slots:
+            return []
+        q, args = q + " AND instance IN (%s)" % ",".join("?" * len(slots)), args + slots
+    return db.rows(q + " ORDER BY grabbed_at", args)
+
+def build_report(days, source="all", instance="all"):
+    grabs = select_grabs(days, source, instance)
+    early_label, final_label = cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]
+    S = defaultdict(lambda: defaultdict(int))
+    gaps = defaultdict(list)
+    n_early = n_final = 0
+    n_checked, first_check, n_failed_excl = 0, None, 0
+    for g in grabs:
+        s = S[g["indexer"] or "(unknown)"]
+        s["grabs"] += 1
+        s["packs"] += g["kind"] == "pack"
+        s[g["outcome"]] += 1
+        had_check = False
+        if g["outcome"] == "failed":
+            # A failed download produced no file; its retry (a new grab) stands for the episode. Failed grabs stay in the
+            # history columns (Grabs, Failed, Import rate) but earn no decisive / top-ranked credit.
+            n_failed_excl += bool(db.row("SELECT 1 FROM probes WHERE grab_id=? AND status='done'", (g["id"],)))
+            continue
+        for p in db.rows("SELECT id,label,ran_at FROM probes WHERE grab_id=? AND status='done'", (g["id"],)):
+            if p["label"] not in (early_label, final_label):
+                continue
+            had_check = True
+            if p["ran_at"] and (first_check is None or p["ran_at"] < first_check):
+                first_check = p["ran_at"]
+            a = analyze(_cands(p["id"]))
+            if not a:
+                continue
+            if p["label"] == early_label:
+                n_early += 1
+                if a["decisive"]:
+                    S[a["top"][0]]["decisive_early"] += 1
+            if p["label"] == final_label:
+                n_final += 1
+                for ix in a["present"]:
+                    S[ix]["seen_final"] += 1
+                for ix in a["top"]:
+                    S[ix]["top_final"] += 1
+                if a["decisive"]:
+                    S[a["top"][0]]["decisive_final"] += 1
+                    if a["gap_cf"] is not None:
+                        gaps[a["top"][0]].append(a["gap_cf"])
+                    if a["quality_gap"]:
+                        S[a["top"][0]]["quality_wins"] += 1
+        n_checked += had_check
+    out = []
+    for ix, s in S.items():
+        for k in ("grabs", "packs", "imported", "failed", "pending", "decisive_early", "decisive_final",
+                  "top_final", "seen_final", "quality_wins"):
+            s[k]                                  # defaultdict: touching the key creates it as 0
+        done = s["imported"] + s["failed"]
+        if n_final < cfg.MIN_SAMPLE:
+            verdict = "Not enough data"
+        elif s["seen_final"] == 0:
+            verdict = "No check data"      # never appeared in a final check (removed? returns nothing?)
+        elif s["decisive_final"] == 0:
+            verdict = "Drop candidate"
+        else:
+            verdict = "Keep"
+        out.append({"indexer": ix, **s, "import_rate": (s["imported"] / done * 100) if done else None,
+                    "avg_gap": (sum(gaps[ix]) / len(gaps[ix])) if gaps[ix] else None, "verdict": verdict})
+    out.sort(key=lambda r: (-r.get("decisive_final", 0), -r.get("top_final", 0), -r.get("grabs", 0)))
+    return {"days": days, "source": source, "instance": instance, "n_early": n_early, "n_final": n_final, "early_label": early_label,
+            "final_label": final_label, "min_sample": cfg.MIN_SAMPLE, "indexers": out,
+            "n_grabs": len(grabs), "n_checked": n_checked, "first_check": first_check,
+            "n_failed_excluded": n_failed_excl}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Joint redundancy: what would be lost by dropping SEVERAL indexers together?
+# Uses the final (last-offset) check of each grab. A check is a map {indexer: best eligible rank (quality, cf score)}.
+# Dropping a set loses a grab's best release when no remaining indexer offers a release of the same rank.
+# ---------------------------------------------------------------------------------------------------------------------
+def _final_checks(days, source, instance):
+    final = cfg.OFFSETS[-1][0]
+    checks = []
+    for g in select_grabs(days, source, instance):
+        if g["outcome"] == "failed":
+            continue                      # failed downloads earn no credit; the retry stands for the episode
+        p = db.row("SELECT id FROM probes WHERE grab_id=? AND label=? AND status='done'", (g["id"], final))
+        if not p:
+            continue
+        a = analyze(_cands(p["id"]))
+        if a:
+            checks.append({ix: b["rank"] for ix, b in a["best"].items()})
+    return checks
+
+def cost_of_dropping(checks, removed):
+    removed = set(removed)
+    affected = lost = qdrop = 0
+    pts = []
+    for ranks in checks:
+        top = max(ranks.values())
+        left = [r for ix, r in ranks.items() if ix not in removed]
+        if not left:
+            affected += 1
+            lost += 1                     # nothing usable would be left at all
+            continue
+        new = max(left)
+        if new < top:
+            affected += 1
+            if new[0] < top[0]:
+                qdrop += 1                # best remaining release is in a lower quality tier
+            else:
+                pts.append(top[1] - new[1])   # same tier: custom format points lost
+    return {"affected": affected, "lost": lost, "qdrop": qdrop, "pts_total": sum(pts),
+            "avg_pts": (sum(pts) / len(pts)) if pts else None, "n_pts": len(pts)}
+
+def explain_drop(checks, removed):
+    """For the grabs that would lose their best release: which dropped indexers had offered it, and in how many of
+    those grabs two or more dropped indexers offered the same top release (each alone would have been covered)."""
+    removed = set(removed)
+    holders, tied = {}, 0
+    for ranks in checks:
+        top = max(ranks.values())
+        left = [r for ix, r in ranks.items() if ix not in removed]
+        if left and max(left) >= top:
+            continue
+        who = [ix for ix, r in ranks.items() if r == top and ix in removed]
+        tied += len(who) > 1
+        for ix in who:
+            holders[ix] = holders.get(ix, 0) + 1
+    return {"holders": dict(sorted(holders.items(), key=lambda kv: (-kv[1], kv[0].lower()))), "tied": tied}
+
+def drop_order(checks, names):
+    """Backward elimination: repeatedly drop the indexer whose removal (on top of those already dropped) costs least.
+    A good guide, not a proof; the last indexer is never dropped."""
+    removed, remaining, steps, prev = set(), sorted(names, key=str.lower), [], 0
+    while len(remaining) > 1:
+        best = None
+        for x in remaining:
+            c = cost_of_dropping(checks, removed | {x})
+            key = (c["affected"], c["lost"], c["qdrop"], c["pts_total"], x.lower())
+            if best is None or key < best[0]:
+                best = (key, x, c)
+        _, x, c = best
+        removed.add(x)
+        remaining.remove(x)
+        steps.append({"indexer": x, "kept": len(remaining), "added": c["affected"] - prev, **c})
+        prev = c["affected"]
+    return steps
+
+def redundancy(days=90, source="all", instance="all", drop=()):
+    checks = _final_checks(days, source, instance)
+    names = sorted({ix for c in checks for ix in c}, key=str.lower)
+    grabbed = {g["indexer"] for g in select_grabs(days, source, instance) if g["indexer"]}
+    out = {"days": days, "source": source, "instance": instance, "final_label": cfg.OFFSETS[-1][0], "n": len(checks),
+           "min_sample": cfg.MIN_SAMPLE, "indexers": names, "no_data": sorted(grabbed - set(names), key=str.lower),
+           "order": drop_order(checks, names) if checks else [], "custom": None}
+    drop = [d for d in dict.fromkeys(drop) if d in names]
+    safe = []
+    for st in out["order"]:
+        if st["affected"]:
+            break
+        safe.append(st["indexer"])        # every step so far cost nothing, so this whole set is safe together
+    out["safe"] = sorted(safe, key=str.lower)
+    out["n_failed_excluded"] = sum(
+        1 for g in select_grabs(days, source, instance) if g["outcome"] == "failed" and db.row(
+            "SELECT 1 FROM probes WHERE grab_id=? AND label=? AND status='done'", (g["id"], out["final_label"])))
+    if drop and checks:
+        out["custom"] = {"dropped": drop, "kept": [n for n in names if n not in drop],
+                         **cost_of_dropping(checks, drop), **explain_drop(checks, drop)}
+    return out

@@ -1,0 +1,77 @@
+{% extends "base.html" %}{% block body %}
+{% set tips = {
+ 'indexer': 'The indexer name exactly as Radarr/Sonarr report it. If the same indexer is added twice, each entry is counted separately.',
+ 'grabs': 'Downloads Radarr/Sonarr started from this indexer in the selected window, including season packs. History column: includes grabs from before the re-checks began.',
+ 'packs': 'Season packs and multi-episode releases among those grabs. They are counted here but never compared, because they cannot be fairly ranked against single episodes.',
+ 'imported': 'Grabs that finished downloading and were imported into your library.',
+ 'failed': 'Grabs whose download failed, for example missing articles or a DMCA takedown. Your Usenet provider can cause this as well as the indexer.',
+ 'import_rate': 'Imported divided by (imported + failed). Grabs still downloading, or held by a "not an upgrade" warning, are not counted.',
+ 'decisive_early': 'Re-check column (only grabs that had a re-run search). Grabs where, at the ' ~ r.early_label ~ ' check, this indexer was the only one offering the top-ranked release. Decisive here but not at ' ~ r.final_label ~ ' means it was fast, not unique.',
+ 'decisive_final': 'Re-check column (only grabs that had a re-run search). Grabs where, at the ' ~ r.final_label ~ ' check, this indexer was the only one offering the top-ranked release. This is the main number: zero over many grabs means your other indexers already cover it.',
+ 'top_final': 'Times this indexer offered the top-ranked release at the ' ~ r.final_label ~ ' check, alone or tied with other indexers.',
+ 'seen_final': 'Times this indexer returned at least one usable release at the ' ~ r.final_label ~ ' check. A big gap versus Top-ranked means its best release is usually beaten by another indexer.',
+ 'avg_gap': 'When decisive: the average custom format score lead over the next-best indexer. Only counted when both were in the same quality tier.',
+ 'verdict': 'Keep: decisive at least once. Drop candidate: returned results but was never decisive. No check data: never appeared in a ' ~ r.final_label ~ ' check. Verdicts need ' ~ r.min_sample ~ ' final checks first, and are a prompt to look closer, not an instruction.'
+} %}
+<div class="head-row">
+<div class="head">
+<h1>Indexer value</h1>
+<p class="note">After each grab, Radarr or Sonarr is asked to search again and every indexer's results are ranked (quality first, then custom format score).
+An indexer is <em>decisive</em> when it was the only one offering the top-ranked release.</p>
+</div>
+</div>
+<form class="filters" method="get" aria-label="Filters">
+  <label>Apps
+  <select name="source" onchange="this.form.submit()">
+    {% for v,l in (('all','Radarr + Sonarr'),('radarr','Radarr only'),('sonarr','Sonarr only')) %}<option value="{{v}}" {{'selected' if v==source}}>{{l}}</option>{% endfor %}
+  </select></label>
+  <label>Client
+  <select name="instance" onchange="this.form.submit()">
+    <option value="all" {{'selected' if instance=='all'}}>All clients</option>
+    {% for n in names %}<option value="{{n}}" {{'selected' if n==instance}}>{{n}}</option>{% endfor %}
+  </select></label>
+  <label>Window
+  <select name="days" onchange="this.form.submit()">
+    {% for d in (7,30,90,180,365) %}<option value="{{d}}" {{'selected' if d==days}}>last {{d}} days</option>{% endfor %}
+  </select></label>
+  <noscript><button>Apply</button></noscript>
+</form>
+{% if not n_instances %}<p>No Radarr or Sonarr instance is configured yet. <a href="/wizard">Run the setup guide</a> or <a href="/instances">add one on the Instances page</a>.</p>
+{% elif not r.indexers %}<p>No grabs recorded yet. Once Radarr or Sonarr grabs something, it appears here after the first check runs.</p>{% else %}
+{% macro cue(key, label) %}<span class="tipcue" tabindex="0" data-tip="{{key}}">{{label}}</span>{% endmacro %}
+{% macro th(key, label, cls='') %}<th{% if cls %} class="{{cls}}"{% endif %}>{{ cue(key, label) }}</th>{% endmacro %}
+{% macro lbl(key, label) %}<span class="lbl tipcue" tabindex="0" data-tip="{{key}}">{{label}}</span>{% endmacro %}
+{% set vicon = {'Keep':'ok','Drop candidate':'fail','Not enough data':'hourglass','No check data':'minus'} %}
+<div class="scroll"><table class="cards">
+<thead><tr class="grp"><th rowspan="2" class="l sep" style="vertical-align:bottom">{{ cue('indexer','Indexer') }}</th><th colspan="5" class="sep">History &middot; last {{days}} days &middot; {{r.n_grabs}} grabs</th>
+<th colspan="5" class="sep">Re-checks &middot; {{r.n_checked}} grabs{% if r.first_check %} since {{ r.first_check|local }}{% endif %}</th><th rowspan="2" class="l" style="vertical-align:bottom">{{ cue('verdict','Verdict') }}</th></tr>
+<tr class="sub">{{ th('grabs','Grabs') }}{{ th('packs','Packs') }}{{ th('imported','Imported') }}{{ th('failed','Failed') }}{{ th('import_rate','Import rate','sep') }}
+{{ th('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{ th('decisive_final','Decisive (' ~ r.final_label ~ ')') }}{{ th('top_final','Top-ranked (' ~ r.final_label ~ ')') }}
+{{ th('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ th('avg_gap','Avg score lead','sep') }}</tr></thead>
+<tbody>{% for i in r.indexers %}<tr>
+<td class="name sep">{{i.indexer}}</td>
+<td>{{ lbl('grabs','Grabs') }}{{i.grabs}}</td>
+<td>{{ lbl('packs','Packs') }}{{i.packs}}</td>
+<td>{{ lbl('imported','Imported') }}{{i.imported}}</td>
+<td>{{ lbl('failed','Failed') }}{{i.failed}}</td>
+<td class="sep">{{ lbl('import_rate','Import rate') }}{{ '%.0f%%'|format(i.import_rate) if i.import_rate is not none else '–' }}</td>
+<td>{{ lbl('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{i.decisive_early}}</td>
+<td>{{ lbl('decisive_final','Decisive (' ~ r.final_label ~ ')') }}<b>{{i.decisive_final}}</b></td>
+<td>{{ lbl('top_final','Top-ranked (' ~ r.final_label ~ ')') }}{{i.top_final}}</td>
+<td>{{ lbl('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{i.seen_final}}</td>
+<td class="sep">{{ lbl('avg_gap','Avg score lead') }}{{ '+%.0f'|format(i.avg_gap) if i.avg_gap is not none else '–' }}</td>
+<td class="l verdict-col">{{ lbl('verdict','Verdict') }}<span class="pill {{ 'drop' if i.verdict=='Drop candidate' else ('keep' if i.verdict=='Keep' else '') }}">{{ icon(vicon.get(i.verdict,'minus'),'ic15') }}<span>{{i.verdict}}</span></span></td>
+</tr>{% endfor %}</tbody></table></div>
+<div class="callout">{{ icon('info') }}<div class="stack-sm">
+<p><strong>The table above covers two different time spans.</strong></p>
+<p><b>History columns</b> (Grabs, Packs, Imported, Failed, Import rate) cover all <b>{{r.n_grabs}}</b> grabs in the last {{days}} days, including history read from Radarr/Sonarr when this app was set up.</p>
+<p><b>Re-check columns</b> (Decisive, Top-ranked, Offered results, Avg score lead) only exist for grabs that had a re-run search: <b>{{r.n_checked}}</b> of those grabs{% if r.first_check %}, since {{ r.first_check|local }} {{ tz_abbrev() }}{% endif %}
+({{r.n_early}} at the {{r.early_label}} check, {{r.n_final}} at the {{r.final_label}} check).</p>
+{% if r.n_failed_excluded %}<p>{{r.n_failed_excluded}} failed download{{ '' if r.n_failed_excluded==1 else 's' }} {{ 'is' if r.n_failed_excluded==1 else 'are' }} left out of the re-check columns: a failed grab earns no credit, and its retry stands for the episode. {{ 'It stays' if r.n_failed_excluded==1 else 'They stay' }} in Grabs, Failed and Import rate.</p>{% endif %}
+{% if r.n_final < r.min_sample %}<p>Verdicts need at least {{r.min_sample}} final checks; {{r.min_sample - r.n_final}} to go.</p>{% endif %}
+<p>Hover, tap or focus any column heading for its definition.</p>
+</div></div>
+<p class="note">Imported and failed counts come from Radarr/Sonarr history. Downloads blocked by a "not an upgrade" warning stay pending, so they are in Grabs but in neither column.
+A "decisive" at {{r.early_label}} that disappears by {{r.final_label}} means the indexer was fast, not unique. Season packs and multi-episode releases are counted under Packs but not compared.</p>
+<script>window.TIPS={{ tips|tojson }};</script>
+{% endif %}{% endblock %}

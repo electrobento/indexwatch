@@ -1,0 +1,70 @@
+{% extends "base.html" %}{% block body %}
+<div class="head">
+<h1>Joint redundancy</h1>
+<p class="note">The Indexers page judges each indexer on its own. Two indexers that always offer the same release each look unnecessary alone,
+but dropping both loses it. Tick the indexers you are thinking of <b>dropping</b> to see what that would have cost, using each grab's {{r.final_label}} check.
+"Lost" means no remaining indexer would have offered the best-ranked release (quality first, then custom format score).</p>
+</div>
+<form class="filters" method="get" aria-label="Filters">
+  <label>Apps
+  <select name="source" onchange="this.form.submit()">
+    {% for v,l in (('all','Radarr + Sonarr'),('radarr','Radarr only'),('sonarr','Sonarr only')) %}<option value="{{v}}" {{'selected' if v==source}}>{{l}}</option>{% endfor %}
+  </select></label>
+  <label>Client
+  <select name="instance" onchange="this.form.submit()">
+    <option value="all" {{'selected' if instance=='all'}}>All clients</option>
+    {% for n in names %}<option value="{{n}}" {{'selected' if n==instance}}>{{n}}</option>{% endfor %}
+  </select></label>
+  <label>Window
+  <select name="days" onchange="this.form.submit()">
+    {% for d in (7,30,90,180,365) %}<option value="{{d}}" {{'selected' if d==days}}>last {{d}} days</option>{% endfor %}
+  </select></label>
+  <noscript><button>Apply</button></noscript>
+</form>
+{% if not r.n %}
+<p class="note">No grabs have a finished {{r.final_label}} check yet. Once some do, this page fills in.</p>
+{% else %}
+<p class="note">Based on <b>{{r.n}}</b> grabs checked at {{r.final_label}}.{% if r.n < r.min_sample %} That is fewer than {{r.min_sample}}, so treat it as a rough guide.{% endif %}
+{% if r.n_failed_excluded %} {{r.n_failed_excluded}} failed download{{ '' if r.n_failed_excluded==1 else 's' }} left out: a failed grab earns no credit, and its retry stands for the episode.{% endif %}</p>
+{% if r.safe %}<div class="callout ok">{{ icon('verified') }}<p><strong>Safe to drop together with no measured loss:</strong> {{ r.safe|join(', ') }}.</p></div>
+{% elif r.indexers|length > 1 %}<div class="callout">{{ icon('info') }}<p>No combination of indexers can be dropped without some measured loss.</p></div>{% endif %}
+
+<div class="two">
+<form method="get" class="card stack" aria-labelledby="drop-h">
+  <div class="card-head"><h2 id="drop-h">Which indexers would you drop?</h2><p class="note small">Tick the ones you are considering cancelling.</p></div>
+  <input type="hidden" name="days" value="{{days}}"><input type="hidden" name="source" value="{{source}}"><input type="hidden" name="instance" value="{{instance}}">
+  <fieldset class="picks"><legend class="sr">Indexers to drop</legend>{% for n in r.indexers %}<label><input type="checkbox" name="drop" value="{{n}}" {{'checked' if r.custom and n in r.custom.dropped}}><span>{{n}}</span></label>{% endfor %}</fieldset>
+  <div class="actions"><button type="submit" class="primary">{{ icon('calc','ic18') }}<span>Show what I would lose</span></button>
+  <a class="btn" href="/redundancy?days={{days}}&amp;source={{source}}&amp;instance={{instance|urlencode}}">{{ icon('reset','ic18') }}<span>Reset (untick all)</span></a></div>
+</form>
+<section class="card stack" aria-live="polite" aria-labelledby="res-h">
+  <div class="card-head"><h2 id="res-h">Simulation summary</h2></div>
+{% if r.custom %}{% set c = r.custom %}{% set kept_n = c.kept|length %}
+<div class="lossbox card {{ 'clear' if c.affected == 0 }} stack-sm" style="background:var(--s-low)">
+  <p><b>Dropping {{c.dropped|length}} of {{r.indexers|length}} indexers: {{ c.dropped|join(', ') }}.</b>
+  {% if c.kept %}Keeping: {{ c.kept|join(', ') }}.{% else %}<b>That would leave no indexers at all.</b>{% endif %}</p>
+  {% if c.affected == 0 %}
+  <p class="ok headline" style="color:var(--success)">No measured loss. All {{r.n}} checked grabs would still have had their best release from the indexers you keep.</p>
+  {% else %}
+  <p class="headline"><b>{{ r.n - c.affected }} of {{r.n}}</b> checked grabs would still have had their best release.</p>
+  <ul>
+    <li><b>{{c.affected}} grab{{ '' if c.affected==1 else 's' }} ({{ '%.1f%%'|format(c.affected / r.n * 100) }})</b> would have gotten a worse release{% if c.lost %}; <b>{{c.lost}}</b> would have had nothing usable left{% endif %}.</li>
+    {% if c.qdrop %}<li>{{c.qdrop}} would have dropped to a lower quality tier.</li>{% endif %}
+    {% if c.n_pts %}<li>{{c.n_pts}} would have stayed in the same quality tier but scored <b>{{ '%.0f'|format(c.avg_pts) }} custom format points lower</b> on average.</li>{% endif %}
+    {% if c.holders %}<li>The lost releases had been offered by: {% for ix, n in c.holders.items() %}<b>{{ix}}</b> ({{n}} grab{{ '' if n==1 else 's' }}){{ ', ' if not loop.last }}{% endfor %}.</li>{% endif %}
+    {% if c.tied %}<li>In {{c.tied}} of them, two or more of the indexers you are dropping offered that same release. Each alone would have been covered; it is the combination that costs.</li>{% endif %}
+    {% set free = c.dropped|reject('in', c.holders.keys()|list)|list %}
+    {% if free %}<li>Of the indexers you would drop, <b>{{ free|join(', ') }}</b> {{ 'appears' if free|length==1 else 'appear' }} in none of the lost releases.</li>{% endif %}
+  </ul>
+  {% endif %}
+  {% if r.n < r.min_sample %}<p class="low">Only {{r.n}} checks so far. Treat this as a rough guide until you have a few hundred.</p>{% endif %}
+</div>
+{% else %}
+  <p class="note">Tick one or more indexers on the left, then choose <b>Show what I would lose</b>. The result appears here.</p>
+{% endif %}
+</section>
+</div>
+{% if r.no_data %}<p class="note">Not included, because none of their results were usable in any check: {{ r.no_data|join(', ') }}. Nothing can be said about them here.</p>{% endif %}
+<p class="note">How this is worked out: for each grab, each indexer's best usable release at the {{r.final_label}} check is compared. Dropping a set removes those indexers' results from that check,
+and the grab counts as affected if the best remaining release ranks lower than the original best. Season packs and failed downloads are not included, and it ignores anything after the check (for example a release later removed).</p>
+{% endif %}{% endblock %}

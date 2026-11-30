@@ -1,0 +1,22 @@
+# IndexWatch - pulls the published image. Works as a plain Docker Compose file or pasted into a Portainer stack.
+# IndexWatch is for your home network only: do not expose its port to the internet.
+services:
+  indexwatch:
+    image: ghcr.io/electrobento/indexwatch:latest    # or pin a version, for example :0.1.0
+    container_name: indexwatch
+    restart: unless-stopped
+    ports:
+      - "${INDEXWATCH_PORT:-8088}:8080"       # to allow only this machine: "127.0.0.1:8088:8080"
+    # No environment variables are needed: set the password, instances, timezone and everything else in the browser.
+    volumes:
+      - indexwatch_data:/data
+    # To reach Radarr/Sonarr by container name, join their Docker network:
+    # networks: [arr]
+
+volumes:
+  indexwatch_data:
+
+# networks:
+#   arr:
+#     external: true
+#     name: YOUR_RADARR_NETWORK_NAME

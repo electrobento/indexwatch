@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% block body %}
+{% set oicon = {'imported':'ok','failed':'error','ignored':'minus','pending':'clock'} %}
+{% set sicon = {'done':'check','pending':'clock','error':'warn'} %}
+{% macro sorth(key, label, cls='l') %}{% set on = f.sort == key %}{% set nd = ('asc' if f.dir == 'desc' else 'desc') if on else ('desc' if key in ('when','score') else 'asc') %}
+<th class="{{cls}}"{% if on %} aria-sort="{{ 'descending' if f.dir == 'desc' else 'ascending' }}"{% endif %}><a class="sortlink{{ ' on' if on }}" href="{{ url(sort=key, dir=nd) }}" title="Sort by {{label|lower}}">{{label}}{% if on %}<span class="arrow" aria-hidden="true">{{ '↓' if f.dir == 'desc' else '↑' }}</span>{% endif %}</a></th>{% endmacro %}
+{% macro pager() %}{% if pages > 1 %}<nav class="pager" aria-label="Pages">
+{% if page > 1 %}<a class="btn" href="{{ url(page=1) }}" aria-label="First page">First</a><a class="btn" href="{{ url(page=page-1) }}" rel="prev">Previous</a>{% else %}<span class="btn off" aria-hidden="true">First</span><span class="btn off" aria-hidden="true">Previous</span>{% endif %}
+<span class="pos">Page {{page}} of {{pages}}</span>
+{% if page < pages %}<a class="btn" href="{{ url(page=page+1) }}" rel="next">Next</a><a class="btn" href="{{ url(page=pages) }}" aria-label="Last page">Last</a>{% else %}<span class="btn off" aria-hidden="true">Next</span><span class="btn off" aria-hidden="true">Last</span>{% endif %}
+</nav>{% endif %}{% endmacro %}
+<div class="head">
+<h1>Grabs</h1>
+<p class="note small">Times are shown in {{ tz_abbrev() }}. {% if total %}Showing {{first}}&ndash;{{last}} of {{total}} grab{{ '' if total==1 else 's' }}{% if filtered %} matching your filters{% endif %}.{% else %}{{ 'No grabs match.' if filtered else 'No grabs recorded yet.' }}{% endif %}</p>
+</div>
+{% set nfilters = (1 if f.outcome != 'all' else 0) + (1 if f.indexer else 0) + (1 if f.instance else 0) + (1 if f['from'] else 0) + (1 if f['to'] else 0) %}
+<form class="gform" method="get" action="/grabs" aria-label="Search and filter grabs">
+  <div class="gsearch">
+    <label for="g-q">Search<input id="g-q" type="search" name="q" value="{{f.q}}" placeholder="Title, release name or indexer" autocomplete="off" spellcheck="false"></label>
+    <button type="submit" class="primary">{{ icon('search','ic18') }}<span>Search</span></button>
+    {% if filtered or f.sort!='when' or f.dir!='desc' or f.per!=50 %}<a class="btn" href="/grabs">Reset</a>{% endif %}
+  </div>
+  <details class="gfold"{% if nfilters %} open{% endif %}>
+    <summary><span>Filters{% if nfilters %} <span class="count">{{nfilters}}</span>{% endif %}</span>{{ icon('chevron','ic18') }}</summary>
+    <div class="gfields">
+      <label>Outcome<select name="outcome"><option value="all">Any outcome</option>{% for o in outcomes %}<option value="{{o}}" {{'selected' if o==f.outcome}}>{{o|capitalize}}</option>{% endfor %}</select></label>
+      <label>Indexer<select name="indexer"><option value="">All indexers</option>{% for i in indexers %}<option value="{{i}}" {{'selected' if i==f.indexer}}>{{i}}</option>{% endfor %}</select></label>
+      <label>Instance<select name="instance"><option value="">All instances</option>{% for slot,nm in instances %}<option value="{{slot}}" {{'selected' if slot==f.instance}}>{{nm}}</option>{% endfor %}</select></label>
+      <label>From<input type="date" name="from" value="{{f['from']}}"></label>
+      <label>To<input type="date" name="to" value="{{f['to']}}"></label>
+      <label>Sort by<select name="sort">{% for k,l in (('when','When'),('title','Title'),('indexer','Indexer'),('score','Score'),('outcome','Outcome')) %}<option value="{{k}}" {{'selected' if k==f.sort}}>{{l}}</option>{% endfor %}</select></label>
+      <label>Order<select name="dir"><option value="desc" {{'selected' if f.dir=='desc'}}>Descending</option><option value="asc" {{'selected' if f.dir=='asc'}}>Ascending</option></select></label>
+      <label>Per page<select name="per">{% for n in sizes %}<option value="{{n}}" {{'selected' if n==f.per}}>{{n}}</option>{% endfor %}</select></label>
+      <div class="actions"><button type="submit" class="primary">Apply filters</button></div>
+    </div>
+  </details>
+</form>
+<div class="scroll"><table class="cards">
+<thead><tr>{{ sorth('title','Title') }}{{ sorth('when','When (' ~ tz_abbrev() ~ ')') }}{{ sorth('indexer','Indexer') }}{{ sorth('score','Score','') }}{{ sorth('outcome','Outcome') }}<th class="l">Checks</th></tr></thead>
+<tbody>{% for g in grabs %}<tr>
+<td class="title"><a href="/grabs/{{g.id}}">{{g.media_title}}</a> <span class="chip">{{g.instance_name}}{% if g.instance_name != g.source %} &middot; {{g.source}}{% endif %}</span></td>
+<td class="l num"><span class="lbl">When</span>{{g.grabbed_at|local}}</td>
+<td class="l"><span class="lbl">Indexer</span>{{g.indexer}}</td>
+<td><span class="lbl">Score</span>{{ ('+' ~ g.cf_score) if g.cf_score is not none and g.cf_score > 0 else g.cf_score }}</td>
+<td class="l out"><span class="lbl">Outcome</span><span class="pill {{ 'keep' if g.outcome=='imported' else ('drop' if g.outcome=='failed' else '') }}">{{ icon(oicon.get(g.outcome,'clock'),'ic15') }}<span>{{ g.outcome|capitalize }}</span></span></td>
+<td class="l"><span class="lbl">Checks</span><span class="chips">{% if g.kind=='pack' %}<span class="chip">pack, not compared</span>{% endif %}{% for p in g.probes %}<span class="chip {{ 'warn' if p.status=='error' }}">{{ icon(sicon.get(p.status,'clock'),'ic15') }}<span>{{p.label}}: {{p.status}}</span></span>{% endfor %}</span></td></tr>
+{% else %}<tr><td class="l" colspan="6">{% if filtered %}No grabs match these filters. <a href="{{ url(q='', outcome='all', indexer='', instance='', **{'from': '', 'to': ''}) }}">Clear the filters</a>.{% else %}Nothing yet.{% endif %}</td></tr>{% endfor %}</tbody>
+</table></div>
+{{ pager() }}{% endblock %}

@@ -1,0 +1,24 @@
+# IndexWatch - builds the image from this repository instead of pulling the published one.
+#   docker compose -f docker-compose.build.yml up -d --build
+# (In Portainer: a "Repository" stack pointing at this repository with this file as the compose path.)
+# IndexWatch is for your home network only: do not expose its port to the internet.
+services:
+  indexwatch:
+    build: .
+    image: indexwatch:local
+    container_name: indexwatch
+    restart: unless-stopped
+    ports:
+      - "${INDEXWATCH_PORT:-8088}:8080"       # to allow only this machine: "127.0.0.1:8088:8080"
+    volumes:
+      - indexwatch_data:/data
+    # To reach Radarr/Sonarr by container name, join their Docker network:
+    # networks: [arr]
+
+volumes:
+  indexwatch_data:
+
+# networks:
+#   arr:
+#     external: true
+#     name: YOUR_RADARR_NETWORK_NAME

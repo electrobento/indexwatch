@@ -1,0 +1,176 @@
+import json, logging, os, re
+from zoneinfo import ZoneInfo
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from . import config as cfg, db
+
+log = logging.getLogger("indexwatch")
+FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+def now():
+    return datetime.now(timezone.utc)
+
+def iso(dt):
+    return dt.strftime(FMT)
+
+def parse(ts):
+    ts = re.sub(r"\.\d+", "", ts).replace("Z", "+00:00")
+    return datetime.fromisoformat(ts).astimezone(timezone.utc)
+
+def _load_tz():
+    name = (os.environ.get("TZ") or "UTC").strip().lstrip(":")
+    try:
+        return ZoneInfo(name), name
+    except Exception:
+        log.warning("TZ '%s' is not a valid timezone name (use e.g. America/Denver); showing UTC", name)
+        return timezone.utc, "UTC"
+
+TZ, TZ_NAME = _load_tz()
+
+def set_tz(name):
+    """Apply the timezone chosen in the settings. Returns False (and keeps the current one) if the name is invalid."""
+    global TZ, TZ_NAME
+    name = (name or "UTC").strip().lstrip(":")
+    try:
+        TZ, TZ_NAME = ZoneInfo(name), name
+        return True
+    except Exception:
+        log.warning("'%s' is not a valid timezone name (use e.g. America/Denver); keeping %s", name, TZ_NAME)
+        return False
+
+def local(ts):
+    """UTC ISO string from the database -> 'YYYY-MM-DD HH:MM' in the configured timezone."""
+    if not ts:
+        return ""
+    try:
+        return parse(ts).astimezone(TZ).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return str(ts)
+
+def tz_abbrev():
+    return now().astimezone(TZ).strftime("%Z") or TZ_NAME
+
+def ep_label(e):
+    e = e or {}
+    return f"S{(e.get('seasonNumber') or 0):02d}E{(e.get('episodeNumber') or 0):02d}"
+
+def upsert_grab(g):
+    """Returns (grab_id, grabbed_at_iso, created). Webhook and history sync both land here.
+    A grab is identified by its download id (a season pack = many history rows, one download id)."""
+    ex = None
+    if g.get("download_id"):
+        ex = db.row("SELECT id, grabbed_at FROM grabs WHERE source=? AND instance=? AND download_id=?",
+                    (g["source"], g["instance"], g["download_id"]))
+    if not ex:
+        ex = db.row("SELECT id, grabbed_at FROM grabs WHERE source=? AND instance=? AND release_title=? "
+                    "AND ABS(strftime('%s',grabbed_at)-strftime('%s',?))<900",
+                    (g["source"], g["instance"], g.get("release_title"), g["grabbed_at"]))
+    if ex:
+        return ex["id"], ex["grabbed_at"], False
+    cur = db.run("INSERT INTO grabs(source,instance,media_id,media_title,download_id,release_title,indexer,size,quality,"
+                 "cf_score,grabbed_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (g["source"], g["instance"], g["media_id"], g.get("media_title"), g.get("download_id"), g.get("release_title"),
+                  g.get("indexer"), g.get("size"), g.get("quality"), g.get("cf_score"), g["grabbed_at"],
+                  g.get("kind", "single")))
+    return cur.lastrowid, g["grabbed_at"], True
+
+def schedule_probes(grab_id, grabbed_at, kind="single"):
+    if kind == "pack":
+        return  # packs and multi-episode releases are recorded but not compared
+    base = parse(grabbed_at)
+    oldest_ok = now() - timedelta(minutes=cfg.PROBE_GRACE_MIN)
+    for label, secs in cfg.OFFSETS:
+        due = base + timedelta(seconds=secs)
+        if due < oldest_ok:
+            continue  # too late to mean "label after the grab"
+        db.run("INSERT OR IGNORE INTO probes(grab_id,label,due_at) VALUES(?,?,?)", (grab_id, label, iso(due)))
+
+def _grab_from_history(src, inst, r, eps):
+    d = r.get("data") or {}
+    base = dict(source=src, instance=inst, download_id=r.get("downloadId"), release_title=r.get("sourceTitle"),
+                indexer=d.get("indexer"), size=int(d["size"]) if str(d.get("size", "")).isdigit() else None,
+                quality=((r.get("quality") or {}).get("quality") or {}).get("name"),
+                cf_score=r.get("customFormatScore"), grabbed_at=iso(parse(r["date"])), kind="single")
+    if src == "radarr":
+        m = r.get("movie") or {}
+        if not r.get("movieId"):
+            return None
+        return {**base, "media_id": r["movieId"], "media_title": f"{m.get('title')} ({m.get('year')})"}
+    if not r.get("episodeId"):
+        return None
+    s, e = r.get("series") or {}, r.get("episode") or {}
+    n = len(eps.get(r.get("downloadId") or r.get("sourceTitle"), ()))
+    if n > 1:
+        return {**base, "media_id": r["episodeId"], "kind": "pack",
+                "media_title": f"{s.get('title')} S{(e.get('seasonNumber') or 0):02d} pack ({n} episodes)"}
+    return {**base, "media_id": r["episodeId"], "media_title": f"{s.get('title')} {ep_label(e)}"}
+
+def sync_history(client):
+    src, inst = client.app, client.name
+    ikey = f"initialized:{src}:{inst}"
+    first = db.row("SELECT v FROM kv WHERE k=?", (ikey,)) is None
+    cutoff = now() - timedelta(days=cfg.BACKFILL_DAYS if first else cfg.SYNC_LOOKBACK_DAYS)
+    events, page = [], 1
+    while True:
+        data = client.history(page)
+        recs = data.get("records") or []
+        old = False
+        for r in recs:
+            if parse(r["date"]) < cutoff:
+                old = True
+            else:
+                events.append(r)
+        if old or not recs or page * data.get("pageSize", 200) >= data.get("totalRecords", 0):
+            break
+        page += 1
+    events.sort(key=lambda r: r["date"])
+    eps = defaultdict(set)  # grab key -> episode ids (Sonarr writes one history row per episode)
+    for r in events:
+        if (r.get("eventType") or "").lower() == "grabbed":
+            eps[r.get("downloadId") or r.get("sourceTitle")].add(r.get("episodeId"))
+    n_new = 0
+    for r in events:
+        et = (r.get("eventType") or "").lower()
+        if et == "grabbed":
+            g = _grab_from_history(src, inst, r, eps)
+            if g:
+                gid, gat, created = upsert_grab(g)
+                schedule_probes(gid, gat, g["kind"])
+                n_new += created
+        elif et in ("downloadfolderimported", "downloadfailed", "downloadignored") and r.get("downloadId"):
+            outcome = {"downloadfolderimported": "imported", "downloadfailed": "failed",
+                       "downloadignored": "ignored"}[et]
+            db.run("UPDATE grabs SET outcome=?, outcome_at=? WHERE source=? AND instance=? AND download_id=?",
+                   (outcome, iso(parse(r["date"])), src, inst, r["downloadId"]))
+    db.run("INSERT OR REPLACE INTO kv VALUES(?,'1')", (ikey,))
+    log.info("%s/%s history sync: %d events scanned, %d new grabs", src, inst, len(events), n_new)
+
+def run_probe(client, p):
+    db.run("UPDATE probes SET status='running', attempts=attempts+1 WHERE id=?", (p["id"],))
+    try:
+        results = client.releases(p["media_id"])
+    except Exception as e:
+        log.warning("probe %s failed: %s", p["id"], e)
+        if p["attempts"] + 1 >= 3:
+            db.run("UPDATE probes SET status='error', error=? WHERE id=?", (str(e)[:300], p["id"]))
+        else:
+            db.run("UPDATE probes SET status='scheduled', due_at=?, error=? WHERE id=?",
+                   (iso(now() + timedelta(minutes=5)), str(e)[:300], p["id"]))
+        return
+    db.run("DELETE FROM candidates WHERE probe_id=?", (p["id"],))
+    for r in results:
+        pack = 1 if (r.get("fullSeason") or len(r.get("episodeNumbers") or []) > 1) else 0
+        db.run("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,"
+               "rejections,is_pack) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (p["id"], r.get("guid"), r.get("indexer"), r.get("title"),
+                ((r.get("quality") or {}).get("quality") or {}).get("name"),
+                r.get("qualityWeight") or 0, r.get("customFormatScore") or 0, r.get("size"),
+                r.get("ageHours"), json.dumps(r.get("rejections") or []), pack))
+    db.run("UPDATE probes SET status='done', ran_at=?, error=NULL WHERE id=?", (iso(now()), p["id"]))
+    log.info("probe %s (%s) stored %d candidates", p["id"], p["label"], len(results))
+
+def instance_names():
+    return {r["slot"]: r["name"] for r in db.rows("SELECT slot,name FROM instances")}
+
+def client_names():
+    return sorted({r["name"] for r in db.rows("SELECT name FROM instances")}, key=str.lower)

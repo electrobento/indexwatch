@@ -1,0 +1,55 @@
+import os, re
+
+def _dur(s):
+    s = s.strip().lower()
+    return int(float(s[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[s[-1]])
+
+def _label(s):
+    return re.sub(r"\s+", " ", s or "").strip()[:60]
+
+def env_instances():
+    """RADARR_* / RADARR2_* / RADARR3_* / RADARR4_* (same for SONARR). An instance is enabled by its API key.
+    The SLOT (radarr, radarr2, ... sonarr4) is the instance's permanent identity: history is stored against it and
+    webhook URLs use it. NAME is only a display label, any text, and can be changed at any time."""
+    out = []
+    for app, default_url in (("radarr", "http://radarr:7878"), ("sonarr", "http://sonarr:8989")):
+        for n in ("", "2", "3", "4"):
+            pre = f"{app.upper()}{n}"
+            key = os.environ.get(f"{pre}_API_KEY", "").strip()
+            if not key:
+                continue
+            url = os.environ.get(f"{pre}_URL", "").strip() or (default_url if n == "" else "")
+            if not url:
+                continue
+            slot = f"{app}{n}"
+            out.append({"app": app, "slot": slot, "name": _label(os.environ.get(f"{pre}_NAME", "")) or slot,
+                        "url": url, "key": key})
+    return out
+
+# Since the settings moved into the database, the environment is only read ONCE: on the first start, to import an existing
+# setup (see settings.bootstrap_from_env). After that the values below are overwritten at startup by settings.apply().
+WEBHOOK_TOKEN = os.environ.get("WEBHOOK_TOKEN", "")
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+OFFSETS = [(o.strip(), _dur(o)) for o in os.environ.get("PROBE_OFFSETS", "5m,24h").split(",") if o.strip()]
+SYNC_MINUTES = float(os.environ.get("SYNC_MINUTES", "5"))
+SYNC_LOOKBACK_DAYS = int(os.environ.get("SYNC_LOOKBACK_DAYS", "14"))
+BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "90"))
+PROBE_GRACE_MIN = int(os.environ.get("PROBE_GRACE_MIN", "15"))
+MIN_SAMPLE = int(os.environ.get("MIN_SAMPLE", "30"))
+# Rejections that describe the state of YOUR library, not the release or indexer.
+# Candidates rejected only for these reasons still count as eligible.
+IGNORABLE = [s.strip().lower() for s in os.environ.get(
+    "IGNORABLE_REJECTIONS",
+    "in queue,existing file,equal or higher,meets cutoff,cutoff,not an upgrade,upgrade,already imported,already downloaded",
+).split(",") if s.strip()]
+
+# setting key -> (environment variable, default text). The database stores these as text.
+SETTING_ENV = {
+    "probe_offsets": ("PROBE_OFFSETS", "5m,24h"),
+    "sync_minutes": ("SYNC_MINUTES", "5"),
+    "backfill_days": ("BACKFILL_DAYS", "90"),
+    "min_sample": ("MIN_SAMPLE", "30"),
+    "ignorable_rejections": ("IGNORABLE_REJECTIONS",
+        "in queue,existing file,equal or higher,meets cutoff,cutoff,not an upgrade,upgrade,already imported,already downloaded"),
+    "tz": ("TZ", "UTC"),
+}

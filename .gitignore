@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime data and secrets: never commit these
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db.old-*
+.env
+.env.*
+*.pem
+*.key
+
+# Editors, OS, local output
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.zip
