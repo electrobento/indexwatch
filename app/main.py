@@ -9,7 +9,7 @@ from markupsafe import Markup
 import hashlib
 import urllib.parse
 import zoneinfo
-from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, instances, settings, store, worker
+from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, instances, settings, store, updates, worker
 from .arr import Arr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -52,6 +52,8 @@ def icon(name, cls=""):
 
 T.env.globals["icon"] = icon
 T.env.globals["demo"] = cfg.DEMO
+T.env.globals["update_notice"] = updates.notice
+T.env.globals["version"] = cfg.VERSION
 logging.Formatter.converter = staticmethod(lambda secs: datetime.fromtimestamp(secs, store.TZ).timetuple())  # local log times
 CLIENTS = {}  # slot ("radarr", "radarr2", "sonarr3"...) -> Arr
 
@@ -94,8 +96,10 @@ async def lifespan(app):
     if not auth.has_password():
         log.info("no dashboard password is set: open the dashboard in a browser to set one")
     worker.start(CLIENTS)
+    updates.start()
     yield
     worker.stop.set()
+    updates.stop.set()
     db.checkpoint()
 
 app = FastAPI(lifespan=lifespan, title="IndexWatch", docs_url=None, redoc_url=None, openapi_url=None)
@@ -437,9 +441,15 @@ async def wizard_timezone(request: Request):
 SETTINGS_FLASH = {"saved": "Settings saved. They are already in effect.", "defaults": "The tuning settings were put back to their defaults.",
                   "token": "A new webhook token was created. Update the webhook address in every Radarr and Sonarr (copy it from the Instances page)."}
 
+def _update_status():
+    u = updates.status()
+    u["checked_str"] = (store.local(store.iso(datetime.fromtimestamp(u["checked_at"], timezone.utc))) + " " + store.tz_abbrev()) if u["checked_at"] else ""
+    return u
+
 def _settings_page(request, status=200, **extra):
     ctx = {"v": settings.current(), "errors": {}, "flash": None, "need_confirm": False, "start": "", "defaults_confirm": False, "defaults_error": None, "token": cfg.WEBHOOK_TOKEN,
-           "zones": sorted(zoneinfo.available_timezones()), "tz_now": store.tz_abbrev(), "defaults": settings.defaults()}
+           "zones": sorted(zoneinfo.available_timezones()), "tz_now": store.tz_abbrev(), "defaults": settings.defaults(),
+           "upd": _update_status()}
     ctx.update(extra)
     return T.TemplateResponse(request, "settings.html", ctx, status_code=status)
 
@@ -448,7 +458,7 @@ def settings_page(request: Request, done: str = ""):
     return _settings_page(request, flash=SETTINGS_FLASH.get(done))
 
 # Each section of the Settings page is its own form and saves on its own. A post without a section (older callers) saves everything it carries.
-SETTINGS_SECTIONS = {"checks": ("probe_offsets", "min_sample"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",),
+SETTINGS_SECTIONS = {"checks": ("probe_offsets", "min_sample"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",), "updates": ("update_check",),
                      "rejections": ("ignorable_rejections",), "webhooks": ("public_url",)}
 SETTINGS_FIELDS = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections", "tz", "public_url")
 
@@ -486,6 +496,11 @@ async def settings_defaults(request: Request):
     settings.save({k: clean[k] for k in settings.TUNING})
     return RedirectResponse("/settings?done=defaults#" + ("all" if f.get("view") == "all" else "defaults"), status_code=303)
 
+@app.post("/settings/update-check")
+def settings_update_check(request: Request):
+    updates.check()              # does nothing unless update checks are on; the result is shown on the Settings page
+    return RedirectResponse("/settings#updates", status_code=303)
+
 @app.post("/settings/token")
 async def settings_token(request: Request):
     f = await _form(request)
@@ -501,18 +516,19 @@ def _filters(days, source, instance):
                 instance=instance)
 
 @app.get("/export")
-def export_page(request: Request, days: int = 90, source: str = "all", instance: str = "all"):
-    names = store.client_names()
+def export_page(request: Request, days: int = 90, source: str = "all", instance: str = "all", names: str = ""):
+    clients = store.client_names()
     f = _filters(days, source, instance)
     n = len(analysis.select_grabs(**f))
-    return T.TemplateResponse(request, "export.html", {**f, "names": names, "n_grabs": n})
+    return T.TemplateResponse(request, "export.html", {**f, "names": clients, "n_grabs": n, "with_names": names == "1"})
 
 @app.get("/export/{name}")
-def export_file(name: str, days: int = 90, source: str = "all", instance: str = "all"):
+def export_file(name: str, days: int = 90, source: str = "all", instance: str = "all", names: str = ""):
     if name not in EXPORT_FILES:
         raise HTTPException(404)
-    files = export.build_all(**_filters(days, source, instance))
-    stamp = store.now().astimezone(store.TZ).strftime("%Y%m%d")
+    with_names = names == "1"       # chosen for this download only; never stored
+    files = export.build_all(**_filters(days, source, instance), with_names=with_names)
+    stamp = store.now().astimezone(store.TZ).strftime("%Y%m%d") + ("-with-names" if with_names else "")
     body = export.build_zip(files) if name == "all.zip" else files[name].encode("utf-8")
     return Response(body, media_type=EXPORT_FILES[name],
                     headers={"Content-Disposition": f'attachment; filename="indexwatch-{stamp}-{name}"'})
@@ -667,7 +683,12 @@ def grab(request: Request, gid: int):
         for x in c:
             x["rejections"] = json.loads(x["rejections"] or "[]")
             x["eligible"] = not x["is_pack"] and analysis.eligible(x["rejections"], cfg.IGNORABLE)
-        p["cands"], p["a"] = c, analysis.analyze(c)
+            x["why"] = analysis.excluded_reason(x["rejections"], x["is_pack"], cfg.IGNORABLE)
+        a = analysis.analyze(c)
+        p["cands"], p["a"] = c, a
+        for x in c:      # "Top" only for a release that counts and matches its indexer's best rank
+            x["is_top"] = bool(a and x["eligible"] and x["indexer"] in a["top"]
+                               and (analysis.tier_of(x, base), x["cf_score"] or 0) == a["best"][x["indexer"]]["rank"])
         for x in c:
             if x["is_pack"]:
                 x["rejections"] = x["rejections"] + ["(pack / multi-episode: not compared)"]

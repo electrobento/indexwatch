@@ -2,6 +2,17 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-11-30
+
+### Added
+- **Update notice.** About once a day IndexWatch checks GitHub for the latest release and, when yours is older, shows a notice at the top of every page with a link to what's new and the update command. You can hide it for that version, and turn the check off under Settings, Updates (which also has a Check now button). The version is shown at the bottom of every page.
+- **Exports with names, on request.** The Export page has a box, **Include show/movie and release names**, that adds the show or movie title, the release names and the full rejection text to that download. It is never remembered: every download is anonymous unless you tick it.
+- README: how IndexWatch differs from the statistics in Prowlarr and NZBHydra2.
+- Dependabot: weekly pull requests for Python packages, the Docker base image and GitHub Actions.
+
+### Fixed
+- **Grab page:** the **Top** badge now appears only on releases that count in the ranking. Releases that Radarr/Sonarr rejected for a real reason (for example a size limit) used to get it when their score matched, and now say **Not counted** with the reason (size limit, blocklisted, language, pack and so on). The verdicts themselves were already right.
+
 ## [0.3.1] - 2026-11-30
 
 ### Fixed

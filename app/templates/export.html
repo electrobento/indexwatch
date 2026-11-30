@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block body %}
 <div class="head">
 <h1>Export data</h1>
-<p class="note">CSV files for spreadsheets or AI analysis. They contain no titles, filenames, release names, GUIDs or download ids, so what you downloaded can't be read from them.
+<p class="note">CSV files for spreadsheets or AI analysis. By default they contain no titles, filenames, release names, GUIDs or download ids, so what you downloaded can't be read from them.
 The same release offered by several indexers is linked with a salted one-way key. Times are UTC. Instance names are exported as you named them, so use neutral names if client identity matters.</p>
 </div>
-{% set q = '?days=' ~ days ~ '&source=' ~ source ~ '&instance=' ~ (instance|urlencode) %}
+{% set q = '?days=' ~ days ~ '&source=' ~ source ~ '&instance=' ~ (instance|urlencode) ~ ('&names=1' if with_names else '') %}
 <section class="card pad-lg stack" aria-label="Export filters">
 <form class="filters" method="get" style="border:0;padding:0">
 <label>Apps
@@ -20,8 +20,10 @@ The same release offered by several indexers is linked with a salted one-way key
 <select name="days" onchange="this.form.submit()">
 {% for d in (7,30,90,180,365,3650) %}<option value="{{d}}" {{'selected' if d==days}}>{{ 'all time' if d==3650 else 'last ' ~ d ~ ' days' }}</option>{% endfor %}
 </select></label>
+<label class="chkline"><input type="checkbox" name="names" value="1" {{ 'checked' if with_names }} onchange="this.form.submit()"><span>Include show/movie and release names</span></label>
 <noscript><button>Apply</button></noscript>
 </form>
+{% if with_names %}<div class="callout warn" role="status">{{ icon('warn') }}<p><strong>These downloads include names.</strong> The show and movie titles, the release names and the full rejection text are in the files, so what you downloaded can be read from them. Keep them private, and tick this box again each time you want names. It is never remembered.</p></div>{% endif %}
 <p class="note"><b class="num">{{n_grabs}}</b> grabs match these filters.</p>
 <div class="actions"><a class="btn primary" href="/export/all.zip{{q}}">{{ icon('zip','ic18') }}<span>Download everything (.zip)</span></a></div>
 </section>

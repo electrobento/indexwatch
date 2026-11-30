@@ -1,4 +1,4 @@
-import json
+import json, re
 from collections import defaultdict
 from datetime import timedelta
 from . import config as cfg, db, store
@@ -6,6 +6,21 @@ from . import config as cfg, db, store
 def eligible(rejections, ignorable):
     """A candidate counts if every rejection is just about library state (queue, existing file...)."""
     return all(any(s in r.lower() for s in ignorable) for r in rejections)
+
+def excluded_reason(rejections, is_pack, ignorable):
+    """Short label for why a release is left out of the ranking (None when it counts)."""
+    if is_pack:
+        return "pack"
+    bad = [r.lower() for r in rejections if not any(s in r.lower() for s in ignorable)]
+    if not bad:
+        return None
+    for label, test in (("blocklisted", lambda t: "blocklist" in t), ("language", lambda t: "language" in t),
+                        ("size limit", lambda t: "size" in t or "larger than" in t or "smaller than" in t),
+                        ("age or retention", lambda t: bool(re.search(r"\bage\b|retention", t))),
+                        ("custom format score", lambda t: "custom format" in t), ("quality rule", lambda t: "quality" in t)):
+        if any(test(t) for t in bad):
+            return label
+    return "rejected by Radarr/Sonarr"
 
 def tier_bases(cands):
     """Lowest quality weight seen for each quality name within one check.

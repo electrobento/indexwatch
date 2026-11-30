@@ -35,13 +35,19 @@ It defers to Radarr/Sonarr entirely. IndexWatch applies no size, quality or lang
 
 ## How the checks work
 
-IndexWatch only ever talks to your Radarr and Sonarr. It never contacts your indexers and never holds their API keys.
+IndexWatch talks to your Radarr and Sonarr. It never contacts your indexers and never holds their API keys. The only other thing it talks to is GitHub, about once a day, to see whether a newer version is available (see [Backups and upgrading](#backups-and-upgrading)). That can be switched off.
 
 After a grab, at your check times (5 minutes and 24 hours by default), IndexWatch asks Radarr/Sonarr to run the same search as **Interactive Search** for that movie or episode and reads the ranked results back. **Radarr and Sonarr make the actual indexer API calls** (directly, or through Prowlarr or NZBHydra2 if those sit in between). To an indexer, a check looks like any other search from your \*arr.
 
 Why search again instead of reading it from Radarr/Sonarr? Their history only records the release they grabbed, not what the other indexers offered at that moment, and a grab often comes from an RSS feed that never asks every indexer.
 
 **API limits:** each check is roughly one search per indexer, so every extra check time multiplies the number of API hits. If your indexers have daily limits, keep the check times few (Settings, Checks).
+
+## How is this different from Prowlarr and NZBHydra2 stats?
+
+Prowlarr and NZBHydra2 show how each indexer *behaved*: how many searches and grabs it handled, how fast it answered, how often it failed. That tells you an indexer is busy or reliable. It doesn't tell you whether you *needed* it.
+
+IndexWatch asks that question about each grab. After a grab it searches again and records what every indexer offered, ranked the way Radarr/Sonarr rank releases. An indexer that was the only one with the best release is **decisive**; one whose best release was always matched by another is a candidate to drop. It also shows which indexers you'd lose together, and what would have happened to your actual grabs without them. The two are complementary: use Prowlarr or NZBHydra2 for response times and errors, and IndexWatch to decide which indexers are worth keeping.
 
 ## What you need
 
@@ -130,7 +136,7 @@ Every grab IndexWatch has recorded, newest first, in pages of 50 (or 100 / 250).
 
 ## Settings
 
-The list on the left switches between sections (Checks, Syncing, Display, Rejections to ignore, Webhooks, Webhook token, Restore defaults); **All settings** at the bottom shows them all on one page. Each section has its own Save button and saves independently.
+The list on the left switches between sections (Checks, Syncing, Display, Updates, Rejections to ignore, Webhooks, Webhook token, Restore defaults); **All settings** at the bottom shows them all on one page. Each section has its own Save button and saves independently.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -139,11 +145,12 @@ The list on the left switches between sections (Checks, Syncing, Display, Reject
 | Sync interval | `5` min | How often Radarr/Sonarr history is read |
 | Backfill days | `90` | History read when an instance is first added |
 | Timezone | `UTC` | Times on the pages and in the log (the database always stays UTC) |
+| Update notice | on | About once a day, asks GitHub whether a newer version exists and shows a notice at the top of every page. Off means IndexWatch makes no internet connections at all. |
 | Rejections to ignore | library-state phrases | Rejections that only describe your library (already in the queue, file already on disk) and don't disqualify a result. Leave these alone unless you understand the impact. |
 | Address for webhooks | browser address | Used to build the webhook addresses on the Instances page |
 | Webhook token | random | Sent with every webhook; can be regenerated (then update the webhook in each Radarr/Sonarr) |
 
-*Restore defaults* resets the first five rows and leaves timezone, address and token alone.
+*Restore defaults* resets the first five rows and leaves timezone, update notice, address and token alone.
 
 ## Joint redundancy
 
@@ -155,7 +162,7 @@ It uses each grab's final check and the same filters as the dashboard (apps, cli
 
 ## Exporting data for analysis
 
-**Export** in the menu downloads `grabs.csv`, `candidates.csv`, `indexers.csv`, a plain-language `dictionary.txt`, or everything as one `.zip`. The same app, client and window filters apply. Nothing that says what was downloaded is exported: no movie or show names, release names, filenames, GUIDs, download ids or Radarr/Sonarr ids. Rows use an anonymous `grab_id`. Releases offered by several indexers are linked by a salted one-way `release_key`, and raw rejection text is reduced to categories. Instance names are exported as you named them, so use neutral names if client identity matters. API keys are never exported. Give an AI the `.zip` (or the CSVs plus `dictionary.txt`) for a second opinion.
+**Export** in the menu downloads `grabs.csv`, `candidates.csv`, `indexers.csv`, a plain-language `dictionary.txt`, or everything as one `.zip`. The same app, client and window filters apply. By default nothing that says what was downloaded is exported: no movie or show names, release names, filenames, GUIDs, download ids or Radarr/Sonarr ids. Rows use an anonymous `grab_id`. Releases offered by several indexers are linked by a salted one-way `release_key`, and raw rejection text is reduced to categories. If you want names (for your own analysis), tick **Include show/movie and release names** on the Export page: that download then also has the show or movie title, the release names and the full rejection text. The box is never remembered, so every download is anonymous unless you tick it, and the files are named `...-with-names-...` so you can tell them apart. GUIDs, download ids and Radarr/Sonarr ids are never exported. Instance names are exported as you named them, so use neutral names if client identity matters. API keys are never exported. Give an AI the `.zip` (or the CSVs plus `dictionary.txt`) for a second opinion.
 
 ## Reading the dashboard
 
@@ -178,7 +185,7 @@ Hover, tap or keyboard-focus any column heading for an explanation of it. On pho
 - **Logs:** the webhook token is part of the webhook address, so it would appear in the container's access log. IndexWatch masks it (`token=***`). Even so, read your logs before pasting them into a bug report.
 - **Cookies:** the session cookie is marked Secure automatically when served over HTTPS (including `X-Forwarded-Proto: https` from your proxy).
 - **Webhooks:** anyone who knows the webhook token can send fake events to IndexWatch. If it leaks, create a new one on Settings, Webhook token, and update the webhook address in each Radarr/Sonarr.
-- **No telemetry:** IndexWatch only talks to your Radarr and Sonarr. The pages load no outside fonts, scripts or images.
+- **No telemetry:** apart from your Radarr and Sonarr, the only thing IndexWatch contacts is GitHub, about once a day, to see whether a newer version is available. That request carries nothing about your setup, only the app name and version. Turn it off under Settings, Updates and IndexWatch has no internet features at all. The pages load no outside fonts, scripts or images.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
@@ -187,6 +194,8 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 The database runs in WAL mode, so `indexwatch.db` alone can be incomplete while the app is running. Stop the container first and copy the whole data volume, or copy `indexwatch.db`, `indexwatch.db-wal` and `indexwatch.db-shm` together. A clean stop folds everything into the main file.
 
 To upgrade, back up first, then `docker compose pull && docker compose up -d`. The database is upgraded in place on start. Changes between versions are listed in [CHANGELOG.md](CHANGELOG.md).
+
+**Update notice:** about once a day IndexWatch asks GitHub for the latest release. When yours is older, a notice at the top of every page says so, with a link to what's new and the command above (you can hide it for that version). The check can be turned off under Settings, Updates, and it never runs in demo mode or in an image you built yourself. The update itself is always done in Docker.
 
 ## Known limits
 
@@ -206,7 +215,7 @@ The pages use a calm "ledger" style with a light and a dark theme. IndexWatch fo
 
 ## Development
 
-Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## About this project
 

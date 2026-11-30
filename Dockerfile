@@ -7,6 +7,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+# The published image gets its version number from the release tag; a local build is "dev" and never checks for updates.
+ARG VERSION=dev
+ENV INDEXWATCH_VERSION=$VERSION
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health')" || exit 1

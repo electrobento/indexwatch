@@ -10,7 +10,8 @@
 <a href="#sec-checks" data-tab="checks">Checks</a>
 <a href="#sec-syncing" data-tab="syncing">Syncing</a>
 <a href="#sec-display" data-tab="display">Display</a>
-<a href="#sec-rejections" data-tab="rejections">Rejections to ignore</a>
+{% if not demo %}<a href="#sec-updates" data-tab="updates">Updates</a>
+{% endif %}<a href="#sec-rejections" data-tab="rejections">Rejections to ignore</a>
 <a href="#sec-webhooks" data-tab="webhooks">Webhooks</a>
 <a href="#sec-token" data-tab="token">Webhook token</a>
 <a href="#sec-defaults" data-tab="defaults">Restore defaults</a>
@@ -77,6 +78,29 @@
 </div>
 <div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
 </form></section>
+
+{% if not demo %}<section class="card form-card tabpanel" id="sec-updates" data-tab="updates" aria-labelledby="h-upd">
+<form method="post" action="/settings"><input type="hidden" name="section" value="updates">
+<div class="form-sec">
+  <h2 id="h-upd">Updates</h2>
+  <div class="row">
+  <label class="chkline"><input type="checkbox" name="update_check" value="1" {{ 'checked' if v.update_check == '1' }}><span>Tell me when a new version is available</span></label>
+  <p class="note">About once a day IndexWatch asks GitHub (api.github.com) for the latest release and shows a notice at the top of every page when yours is older. Nothing about your setup, grabs or indexers is sent; GitHub sees your server's address, as with any web request. This is the only internet connection IndexWatch makes. Turn it off and it makes none. To update, run <code>docker compose pull &amp;&amp; docker compose up -d</code>.</p>
+  </div>
+  <p class="note" id="upd-status">
+  {%- if upd.dev %}You are running a development build ({{ upd.version }}), which never checks for updates.
+  {%- elif not upd.on %}You are running {{ upd.version }}. Update checks are off.
+  {%- elif upd.ok is none %}You are running {{ upd.version }}. No check has run yet.
+  {%- elif upd.ok %}You are running {{ upd.version }}.
+    {%- if upd.newer %} <strong>{{ upd.latest }} is available.</strong>
+    {%- elif upd.latest %} That is the latest release.
+    {%- else %} No release was found.{% endif %} Checked {{ upd.checked_str }}.
+  {%- else %}You are running {{ upd.version }}. The last check could not reach GitHub ({{ upd.error }}). It will try again.{% endif %}</p>
+</div>
+<div class="savebar"><span class="note small">Saving applies the change immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form>
+{% if upd.on and not upd.dev %}<form method="post" action="/settings/update-check" class="body" style="padding:12px 24px;border-top:1px solid var(--line)"><button type="submit">Check now</button></form>{% endif %}
+</section>{% endif %}
 
 <section class="card form-card tabpanel" id="sec-rejections" data-tab="rejections" aria-labelledby="h-rej">
 <form method="post" action="/settings"><input type="hidden" name="section" value="rejections">

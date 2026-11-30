@@ -22,7 +22,7 @@ To run the app locally: `.venv/bin/uvicorn app.main:app --port 8080` (set `DATA_
 ## Pull requests
 
 - Add or update a test for behavior you change.
-- Keep the app self-contained: no external fonts, scripts, images, trackers or network calls other than to the user's Radarr/Sonarr.
+- Keep the app self-contained: no external fonts, scripts, images or trackers, and no network calls other than to the user's Radarr/Sonarr and the optional once-a-day update check (see `app/updates.py`).
 - Keep it internal-only in spirit: do not add features that assume the app is public.
 - AI-assisted contributions are welcome, but you are responsible for understanding and testing what you submit. Please say so in the pull request.
 - By contributing you agree your work is released under the project's license, GPL-3.0-only.

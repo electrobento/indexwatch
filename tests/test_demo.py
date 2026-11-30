@@ -1,5 +1,5 @@
 """Demo mode (DEMO_MODE=1): sample data, read-only, no login, nothing outside, and it can never run on real data."""
-import os, sys, tempfile, subprocess, time, socket, glob, hashlib, sqlite3, json
+import re, os, sys, tempfile, subprocess, time, socket, glob, hashlib, sqlite3, json
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 ok = []
@@ -92,13 +92,15 @@ try:
           "security headers are set (CSP, no framing, no sniffing)")
 
     token = c.get("/settings").text
+    check("sec-updates" not in token and "Update" not in re.sub(r"<[^>]+>", " ", token).replace("Updates", "") and 'id="update-banner"' not in c.get("/").text,
+          "demo: no Updates section on the Settings page, no update banner")
     snap = lambda: (c.get("/api/report.json").text, c.get("/settings").text, c.get("/instances").text)
     s0 = snap()
     posts = [("/settings", {"tz": "Europe/Paris", "section": "display"}), ("/settings/defaults", {}), ("/settings/token", {}),
              ("/instances/add", {"app": "radarr", "name": "x", "url": "http://10.0.0.1:7878", "api_key": "k"}),
              ("/instances/radarr/test", {}), ("/instances/radarr/edit", {"name": "hacked"}), ("/instances/radarr/toggle", {}),
              ("/instances/radarr/remove", {}), ("/logout", {}), ("/login", {"password": "x"}), ("/setup", {"password": "longenough1", "again": "longenough1"}),
-             ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"})]
+             ("/settings/update-check", {}), ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"})]
     for path, data in posts:
         r = c.post(path, data=data); check(r.status_code == 403, f"POST {path} is refused (403)")
     check(c.post("/settings", data={"tz": "Europe/Paris"}).headers.get("content-type", "").startswith("text/html") and "read-only demo" in c.post("/settings").text,

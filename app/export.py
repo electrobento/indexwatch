@@ -1,6 +1,7 @@
 """CSV export for offline / AI analysis.
 
-Privacy rule: nothing that says WHAT was downloaded leaves the app. No movie/show names, release titles, filenames,
+Privacy rule: by default nothing that says WHAT was downloaded leaves the app (the person downloading can opt in to
+names for a single download; see build_all(with_names=True)). No movie/show names, release titles, filenames,
 GUIDs, download client ids or Radarr/Sonarr media ids. Rows are keyed by IndexWatch's own opaque grab_id.
 Releases that appear on several indexers are linked with a salted one-way hash (release_key); the salt stays in the
 database, so the hash can't be reversed or guessed from a title list.
@@ -75,7 +76,7 @@ def _check_cells(a, grabbed_indexer, done):
     return [1, len(a["present"]), "|".join(a["top"]), int(a["decisive"]), int(a["sole_source"]),
             "" if a["gap_cf"] is None else a["gap_cf"], int(a["quality_gap"]), int(grabbed_indexer in a["top"])]
 
-def build_all(days=90, source="all", instance="all"):
+def build_all(days=90, source="all", instance="all", with_names=False):
     salt = _salt()
     names = store.instance_names()
     early, final = cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]
@@ -93,19 +94,30 @@ def build_all(days=90, source="all", instance="all"):
             for c in cands:
                 rej = json.loads(c["rejections"] or "[]")
                 ck = release_key(c["title"], salt)
-                c_rows.append([g["id"], g["source"], names.get(g["instance"], g["instance"]), label, p["ran_at"], c["indexer"], c["quality"],
-                               c["quality_weight"], c["cf_score"], _gib(c["size"]),
-                               "" if c["age_hours"] is None else round(c["age_hours"], 1), c["is_pack"],
-                               int(not c["is_pack"] and analysis.eligible(rej, cfg.IGNORABLE)),
-                               rejection_classes(rej), ck, int(bool(gkey) and ck == gkey)])
+                crow = [g["id"], g["source"], names.get(g["instance"], g["instance"]), label, p["ran_at"], c["indexer"], c["quality"],
+                        c["quality_weight"], c["cf_score"], _gib(c["size"]),
+                        "" if c["age_hours"] is None else round(c["age_hours"], 1), c["is_pack"],
+                        int(not c["is_pack"] and analysis.eligible(rej, cfg.IGNORABLE)),
+                        rejection_classes(rej), ck, int(bool(gkey) and ck == gkey)]
+                if with_names:
+                    crow[1:1] = [c["title"]]                  # release_title, right after grab_id
+                    crow.append(" | ".join(rej))              # rejections: the full text
+                c_rows.append(crow)
         row = [g["id"], g["source"], names.get(g["instance"], g["instance"]), g["kind"], g["grabbed_at"], g["indexer"], g["quality"],
                g["cf_score"], _gib(g["size"]), g["outcome"], hrs,
                int(g["outcome"] != "failed" and g["kind"] != "pack")]
+        if with_names:
+            row[1:1] = [g["media_title"], g["release_title"]]   # media_title, release_title, right after grab_id
         for label in (early, final):
             row += _check_cells(results.get(label), g["indexer"], label in probes)
         g_rows.append(row)
-    grabs_csv = to_csv(GRAB_COLS + [f"early_{c}" for c in CHECK_COLS] + [f"final_{c}" for c in CHECK_COLS], g_rows)
-    cands_csv = to_csv(CAND_COLS, c_rows)
+    gcols, ccols = list(GRAB_COLS), list(CAND_COLS)
+    if with_names:
+        gcols[1:1] = ["media_title", "release_title"]
+        ccols[1:1] = ["release_title"]
+        ccols.append("rejections")
+    grabs_csv = to_csv(gcols + [f"early_{c}" for c in CHECK_COLS] + [f"final_{c}" for c in CHECK_COLS], g_rows)
+    cands_csv = to_csv(ccols, c_rows)
 
     r = analysis.build_report(days, source, instance)
     i_rows = []
@@ -124,7 +136,7 @@ def build_all(days=90, source="all", instance="all"):
                       "min_sample_for_verdict", "grabs_in_window_all", "grabs_with_any_check",
                       "first_check_utc", "failed_grabs_excluded_from_checks"], i_rows)
     return {"grabs.csv": grabs_csv, "candidates.csv": cands_csv, "indexers.csv": idx_csv,
-            "dictionary.txt": DICTIONARY.format(early=early, final=final)}
+            "dictionary.txt": DICTIONARY.format(early=early, final=final, **(_NAMED if with_names else _ANON))}
 
 def build_zip(files):
     buf = io.BytesIO()
@@ -132,6 +144,24 @@ def build_zip(files):
         for name, text in files.items():
             z.writestr(name, text)
     return buf.getvalue()
+
+_ANON = {
+    "privacy": ("These files contain NO titles, filenames, release names, GUIDs, download-client ids or Radarr/Sonarr ids.\n"
+                "Rows are keyed by grab_id, an opaque number created by IndexWatch. All times are UTC (ISO 8601).\n"
+                "Instance names are labels chosen by the owner (for example one per client)."),
+    "rawrej": " - raw rejection text is deliberately not exported",
+    "named_cols": "",
+}
+_NAMED = {
+    "privacy": ("NAMES ARE INCLUDED in these files: the show/movie titles and release names of the downloads, plus the full\n"
+                "rejection text. The person who exported chose this for this download only. Do not share them publicly.\n"
+                "There are still no GUIDs, download-client ids or Radarr/Sonarr ids. Rows are keyed by grab_id, an opaque number\n"
+                "created by IndexWatch. All times are UTC (ISO 8601). Instance names are labels chosen by the owner."),
+    "rawrej": "; the full text is in the rejections column",
+    "named_cols": ("\nExtra columns in this export: grabs.csv has media_title (the show or movie, with the episode for a series) and\n"
+                   "release_title (the release that was grabbed) right after grab_id. candidates.csv has release_title (the release\n"
+                   "that indexer offered) right after grab_id, and rejections (the full rejection text, | separated) as the last column."),
+}
 
 DICTIONARY = """IndexWatch export - data dictionary
 ====================================
@@ -141,9 +171,7 @@ IndexWatch measures how useful each Usenet indexer is to a Radarr/Sonarr setup. 
 search and records what every indexer offered, so you can judge which indexers are redundant.
 
 PRIVACY
-These files contain NO titles, filenames, release names, GUIDs, download-client ids or Radarr/Sonarr ids.
-Rows are keyed by grab_id, an opaque number created by IndexWatch. All times are UTC (ISO 8601).
-Instance names are labels chosen by the owner (for example one per client).
+{privacy}
 
 FILES
 grabs.csv       One row per grab (a download Radarr/Sonarr started). Joins to candidates.csv on grab_id.
@@ -178,10 +206,10 @@ candidates.csv columns
 grab_id; app; instance; check (label of the re-check, e.g. 5m or 24h); check_ran_at_utc; indexer; quality;
 quality_weight (as reported by Radarr/Sonarr; higher = better tier; includes a small bump for PROPER/REPACK that IndexWatch ignores when ranking); cf_score; size_gib; age_hours (age of the release when seen); is_pack;
 eligible (1/0, as defined above); rejection_classes (| separated categories: library_state, blocklisted, language,
-size, age_or_retention, custom_format_score, quality, other - raw rejection text is deliberately not exported);
+size, age_or_retention, custom_format_score, quality, other{rawrej});
 release_key (salted one-way hash of the release name: the same release offered by several indexers shares a key, and
 it is stable across exports; it cannot be reversed to a name); is_grabbed_release (1 if this candidate is the release
-that was grabbed).
+that was grabbed).{named_cols}
 
 indexers.csv columns
 indexer; grabs; pack_grabs; imported; failed; pending; import_rate_pct (imported / (imported + failed));

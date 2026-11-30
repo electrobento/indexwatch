@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: IndexWatch version
-      description: The image tag you run (for example 0.1.0 or latest).
+      description: Shown at the bottom of every IndexWatch page (for example 0.4.0).
     validations:
       required: true
   - type: dropdown

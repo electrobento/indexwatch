@@ -14,6 +14,7 @@ document.documentElement.setAttribute('data-theme',t);})();
 {% include "_icons.html" %}
 {% set path = request.url.path %}
 {% if demo %}<div class="demo-banner" id="demo-banner" role="note"><p><strong>Demo.</strong> Sample data only. Nothing here is real, and saving is turned off. <a href="https://github.com/electrobento/indexwatch">Get IndexWatch on GitHub</a></p></div>{% endif %}
+{% set up = update_notice() if not bare else none %}
 {% if not bare %}
 <header class="topbar"><div class="bar">
 <a class="brand" href="/">{{ icon('brand') }}<span>IndexWatch</span></a>
@@ -30,10 +31,12 @@ document.documentElement.setAttribute('data-theme',t);})();
 {% if not demo %}<form method="post" action="/logout"><button type="submit">{{ icon('logout','ic18') }}<span>Log out</span></button></form>{% endif %}
 </div>
 </div></header>
+{% if up %}<div class="update-banner" id="update-banner" role="status" data-version="{{ up.latest }}"><p><strong>IndexWatch {{ up.latest }} is available.</strong> You have {{ up.current }}. <a href="{{ up.url }}" target="_blank" rel="noopener noreferrer">What's new</a>. To update, run <code>docker compose pull &amp;&amp; docker compose up -d</code>.</p><button type="button" id="update-dismiss">Hide</button></div>{% endif %}
 {% else %}
 <button type="button" class="iconbtn theme-float" data-theme-toggle aria-label="Switch between light and dark">{{ icon('moon','ic-moon ic20') }}{{ icon('sun','ic-sun ic20') }}</button>
 {% endif %}
 <main class="page">{% block body %}{% endblock %}</main>
+{% if not bare %}<footer class="foot">IndexWatch {{ version }}</footer>{% endif %}
 <div id="tip" role="tooltip" hidden></div>
 <script src="/static/app.js?v={{ asset_v }}"></script>
 </body></html>

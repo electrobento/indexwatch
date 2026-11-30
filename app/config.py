@@ -32,6 +32,9 @@ WEBHOOK_TOKEN = os.environ.get("WEBHOOK_TOKEN", "")
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 # Public demo: fake data, read-only, no login, no outside connections. Meant only for a separate public deployment.
 DEMO = os.environ.get("DEMO_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+# The version number is baked into the published image (see the Dockerfile). A local build has none ("dev"), so it never checks for updates.
+VERSION = (os.environ.get("INDEXWATCH_VERSION", "") or "dev").strip().lstrip("v")
+UPDATE_CHECK = os.environ.get("UPDATE_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
 DEMO_RESET_HOURS = float(os.environ.get("DEMO_RESET_HOURS", "12") or 12)
 OFFSETS = [(o.strip(), _dur(o)) for o in os.environ.get("PROBE_OFFSETS", "5m,24h").split(",") if o.strip()]
 SYNC_MINUTES = float(os.environ.get("SYNC_MINUTES", "5"))
@@ -55,4 +58,5 @@ SETTING_ENV = {
     "ignorable_rejections": ("IGNORABLE_REJECTIONS",
         "in queue,existing file,equal or higher,meets cutoff,cutoff,not an upgrade,upgrade,already imported,already downloaded"),
     "tz": ("TZ", "UTC"),
+    "update_check": ("UPDATE_CHECK", "1"),
 }

@@ -58,6 +58,7 @@ def apply():
     cfg.IGNORABLE = [s.strip().lower() for s in (get("ignorable_rejections", "") or "").split(",") if s.strip()]
     cfg.WEBHOOK_TOKEN = get("webhook_token", "") or ""
     store.set_tz(get("tz", "UTC"))
+    cfg.UPDATE_CHECK = (get("update_check", "1") or "").strip().lower() not in ("0", "false", "no", "off", "")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -72,6 +73,7 @@ def current():
     d["probe_offsets"] = ", ".join(x.strip() for x in d["probe_offsets"].split(",") if x.strip())
     d["ignorable_rejections"] = "\n".join(x.strip() for x in d["ignorable_rejections"].split(",") if x.strip())
     d["public_url"] = get("public_url", "")
+    d["update_check"] = "0" if (d["update_check"] or "").strip().lower() in ("0", "false", "no", "off", "") else "1"
     return d
 
 def defaults():
@@ -123,6 +125,9 @@ def validate(f):
         err["ignorable_rejections"] = "Use at most 50 phrases of up to 80 characters each."
     else:
         out["ignorable_rejections"] = ",".join(items)
+    # update notice: a checkbox, so an unticked box arrives as an empty value. Only judged when the form carries it.
+    if "update_check" in f:
+        out["update_check"] = "1" if str(f.get("update_check") or "").strip().lower() in ("1", "on", "true", "yes") else "0"
     # timezone
     tz = (f.get("tz") or "").strip().lstrip(":")
     try:

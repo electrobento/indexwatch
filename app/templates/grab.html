@@ -35,8 +35,8 @@
 <p class="note">{{ verdict(p) }}</p>
 <div class="scroll"><table class="cards">
 <thead><tr><th class="l" style="width:18%">Indexer</th><th class="l">Release</th><th class="l" style="width:14%">Quality</th><th style="width:8%">Score</th><th class="l" style="width:22%">Rejections</th></tr></thead>
-<tbody>{% for c in p.cands %}{% set top = p.a and c.indexer in p.a.top and c.cf_score==p.a.best[c.indexer].cf %}<tr class="{{ 'dim' if not c.eligible }} {{ 'is-top' if top }}">
-<td class="name {{ 'top' if top }}">{{c.indexer}}{% if top %} <span class="tag pri">Top</span>{% endif %}</td>
+<tbody>{% for c in p.cands %}<tr class="{{ 'dim' if not c.eligible }} {{ 'is-top' if c.is_top }}">
+<td class="name {{ 'top' if c.is_top }}">{{c.indexer}}{% if c.is_top %} <span class="tag pri">Top</span>{% elif c.why %}<br><span class="tag line wrapok nc">Not counted: {{c.why}}</span>{% endif %}</td>
 <td class="wrap"><span class="lbl">Release</span>{{c.title}}</td><td class="l"><span class="lbl">Quality</span>{{c.quality}}</td><td><span class="lbl">Score</span>{{ ('+' ~ c.cf_score) if c.cf_score is not none and c.cf_score > 0 else c.cf_score }}</td>
 <td class="wrap plain l"><span class="lbl">Rejections</span>{{ c.rejections|join('; ') or 'none' }}</td></tr>{% endfor %}</tbody>
 </table></div>{% endif %}

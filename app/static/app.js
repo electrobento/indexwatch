@@ -140,3 +140,12 @@
     setTimeout(function () { b.classList.remove('flash'); }, 1600);
   }, true);
 })();
+
+/* update notice: "Hide" is remembered in this browser for that version only (a newer version shows it again) */
+(function () {
+  var b = document.getElementById('update-banner'); if (!b) return;
+  var v = b.getAttribute('data-version');
+  try { if (localStorage.getItem('iw-update-hidden') === v) { b.hidden = true; return; } } catch (e) {}
+  var x = document.getElementById('update-dismiss');
+  if (x) x.addEventListener('click', function () { b.hidden = true; try { localStorage.setItem('iw-update-hidden', v); } catch (e) {} });
+})();
