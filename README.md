@@ -4,6 +4,8 @@
 
 IndexWatch watches your Radarr and Sonarr. After every grab it asks them to search again and records what each indexer offered, then tells you which indexers are **decisive** (the only one with the best release), which are **redundant**, and which are candidates to cancel, so you can stop paying for subscriptions you don't need.
 
+**[Try the live demo](https://indexwatch-latest.onrender.com)** (sample data, read-only; it sleeps when idle, so the first load can take about a minute).
+
 ![The Indexers page: one row per indexer with grabs, import rate, decisive counts and a Keep / Drop candidate verdict](docs/screenshots/indexers.png)
 
 > [!WARNING]
@@ -185,7 +187,7 @@ To upgrade, back up first, then `docker compose pull && docker compose up -d`. T
 
 ## Demo mode
 
-`DEMO_MODE=1` runs IndexWatch with invented sample data, read-only and without a login, so you can show the interface on a public page without exposing anything real. It is for a separate deployment only and refuses to start next to a real database. See [docs/DEMO.md](docs/DEMO.md), including how to host it on Google Cloud Run.
+`DEMO_MODE=1` runs IndexWatch with invented sample data, read-only and without a login, so you can show the interface on a public page without exposing anything real. It is for a separate deployment only and refuses to start next to a real database. See [docs/DEMO.md](docs/DEMO.md), including how to host it for free on Render.
 
 ## Look and feel
 

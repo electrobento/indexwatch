@@ -5,7 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [0.2.0] - 2026-11-29
 
 ### Added
-- Demo mode (`DEMO_MODE=1`): invented sample data, read-only, no login, closed webhooks/setup/exports, no outside connections, and it refuses to start on a real database. Includes `docker-compose.demo.yml` and a Google Cloud Run guide in `docs/DEMO.md`.
+- Demo mode (`DEMO_MODE=1`): invented sample data, read-only, no login, closed webhooks/setup/exports, no outside connections, and it refuses to start on a real database. Includes `docker-compose.demo.yml` and a hosting guide (Render free tier, Google Cloud Run) in `docs/DEMO.md`.
 
 ## [0.1.0] - 2026-11-29
 
