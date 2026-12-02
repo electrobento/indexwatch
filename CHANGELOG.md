@@ -2,6 +2,15 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-02
+
+### Added
+- **Merge two indexers.** When one indexer shows up under two names, for example after you renamed it in Radarr, Sonarr, Prowlarr or NZBHydra2, open **Merge two indexers** (a note under the table on the Indexers page), pick the old and the new name, and confirm on the next screen. Everything recorded under the old name moves to the new one, so its history is one row, and anything still reported under the old name is recorded under the new one from then on. The merge page lists merged names, and **Stop mapping** ends a mapping (it does not split what was already merged).
+- **Rename hints.** IndexWatch now remembers each indexer's id and name in Radarr and Sonarr. If an id comes back under a different name, the Indexers page shows a note with a link to a prefilled merge (straight to the confirm screen), and a **Not a rename** button. A hint never changes any data by itself: ids are not guaranteed to be unique forever (restoring a backup or reinstalling can reuse them), so the merge is always your decision.
+
+### Changed
+- **Settings, Checks:** the single box of check times is now two fields, **Early check** (optional, default 5m) and **Final check** (default 24h). Only those two ever fed the verdicts; the middle times of a longer list just cost your indexers extra searches. Leave the early check empty to search once. The stored setting and `PROBE_OFFSETS` are unchanged, so existing installs keep working. If you saved more than two times, the page shows them and says that saving keeps only the first and the last. Grabs already made keep all their checks.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

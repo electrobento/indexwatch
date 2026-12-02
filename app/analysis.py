@@ -152,7 +152,7 @@ def build_report(days, source="all", instance="all", collect=None):
                     "avg_gap": (sum(gaps[ix]) / len(gaps[ix])) if gaps[ix] else None, "verdict": verdict})
     out.sort(key=lambda r: (-r.get("decisive_final", 0), -r.get("top_final", 0), -r.get("grabs", 0)))
     return {"days": days, "source": source, "instance": instance, "n_early": n_early, "n_final": n_final, "early_label": early_label,
-            "final_label": final_label, "min_sample": cfg.MIN_SAMPLE, "indexers": out,
+            "single": early_label == final_label, "final_label": final_label, "min_sample": cfg.MIN_SAMPLE, "indexers": out,
             "n_grabs": len(grabs), "n_checked": n_checked, "first_check": first_check,
             "n_failed_excluded": n_failed_excl, "n_excluded": len(select_grabs(days, source, instance, excluded=True))}
 

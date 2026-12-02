@@ -63,7 +63,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
     check("Received at" in cl.get("/wizard/webhooks").text and cl.post("/webhook/radarr?token=wrong", json={"eventType": "Test"}).status_code == 401, "the page shows it; a wrong token is still refused")
     st2 = cl.get("/wizard/status.json").json(); check(st2 == st, "a refused request is not counted as received")
     # timezone
-    r = cl.get("/wizard/timezone"); check("Step 5 of 6" in r.text and 'data-detect="1"' in r.text and "5m, 24h" in r.text, "timezone step: browser detection enabled, check times explained")
+    r = cl.get("/wizard/timezone"); check("Step 5 of 6" in r.text and 'data-detect="1"' in r.text and "<b>5m</b>" in r.text and "<b>24h</b>" in r.text and "early check" in r.text, "timezone step: browser detection enabled, check times explained")
     r = post(cl, "/wizard/timezone", tz="Mars/Olympus"); check(r.status_code == 400 and settings.get("tz") != "Mars/Olympus", "bad timezone refused")
     r = post(cl, "/wizard/timezone", tz="America/Denver"); check(r.status_code == 303 and r.headers["location"] == "/wizard/done" and settings.get("tz") == "America/Denver", "timezone saved, on to the last step")
     check('data-detect="0"' in cl.get("/wizard/timezone").text, "a chosen timezone is not overwritten by browser detection")

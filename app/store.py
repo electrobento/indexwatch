@@ -2,7 +2,7 @@ import json, logging, os, re
 from zoneinfo import ZoneInfo
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from . import config as cfg, db
+from . import config as cfg, db, indexers
 
 log = logging.getLogger("indexwatch")
 FMT = "%Y-%m-%dT%H:%M:%SZ"
@@ -67,6 +67,7 @@ def upsert_grab(g):
                     (g["source"], g["instance"], g.get("release_title"), g["grabbed_at"]))
     if ex:
         return ex["id"], ex["grabbed_at"], False
+    g = {**g, "indexer": indexers.canon(g.get("indexer"))}      # a name the owner merged keeps landing under its new name
     cur = db.run("INSERT INTO grabs(source,instance,media_id,media_title,download_id,release_title,indexer,size,quality,"
                  "cf_score,grabbed_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                  (g["source"], g["instance"], g["media_id"], g.get("media_title"), g.get("download_id"), g.get("release_title"),
@@ -165,16 +166,21 @@ def run_probe(client, p):
                    (iso(now() + timedelta(minutes=5)), str(e)[:300], p["id"]))
         return
     db.run("DELETE FROM candidates WHERE probe_id=?", (p["id"],))
+    aliases = indexers.alias_map()
     for r in results:
         pack = 1 if (r.get("fullSeason") or len(r.get("episodeNumbers") or []) > 1) else 0
         db.run("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,"
                "rejections,is_pack) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-               (p["id"], r.get("guid"), r.get("indexer"), r.get("title"),
+               (p["id"], r.get("guid"), indexers.canon(r.get("indexer"), aliases), r.get("title"),
                 ((r.get("quality") or {}).get("quality") or {}).get("name"),
                 r.get("qualityWeight") or 0, r.get("customFormatScore") or 0, r.get("size"),
                 r.get("ageHours"), json.dumps(r.get("rejections") or []), pack))
     db.run("UPDATE probes SET status='done', ran_at=?, error=NULL WHERE id=?", (iso(now()), p["id"]))
     log.info("probe %s (%s) stored %d candidates", p["id"], p["label"], len(results))
+
+def sync_indexers(client):
+    """Remember each indexer's id and name, so a rename shows up as a hint on the Indexers page."""
+    indexers.sync_names(client.name, client.indexers())
 
 def instance_names():
     return {r["slot"]: r["name"] for r in db.rows("SELECT slot,name FROM instances")}

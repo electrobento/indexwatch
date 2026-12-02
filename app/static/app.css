@@ -442,3 +442,7 @@ table.aff th:nth-child(2),table.aff th:nth-child(3){width:39%}
 table.aff td{white-space:normal;vertical-align:top;text-align:left}
 table.aff td.title .chip{margin-top:4px}
 table.aff td .cell{display:block;min-width:0;flex:1;text-align:left}
+button.linkish{min-height:0;padding:0 4px;border:0;background:none;color:var(--primary);text-decoration:underline;font-size:13px;line-height:20px}
+button.linkish:hover{background:none;opacity:.8}
+.check-pair{display:flex;flex-wrap:wrap;gap:16px}
+.check-pair .row{flex:1 1 220px;min-width:0}

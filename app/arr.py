@@ -83,3 +83,9 @@ class Arr:
         r = self.c.get("/release", params={key: media_id})
         r.raise_for_status()
         return r.json()
+
+    def indexers(self):
+        """The indexers configured in this instance: [{id, name, ...}]. Used only to notice a renamed indexer."""
+        r = self.c.get("/indexer")
+        r.raise_for_status()
+        return r.json()

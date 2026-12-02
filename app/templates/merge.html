@@ -1,0 +1,61 @@
+{% extends "base.html" %}{% block body %}
+<div class="head">
+<h1>Merge indexers</h1>
+<p class="note">Use this when one indexer shows up under two names, for example after you renamed it in Radarr, Sonarr, Prowlarr or NZBHydra2. IndexWatch records everything under the name you keep, so its history stays in one row.</p>
+</div>
+{% if error %}<div class="callout bad" role="alert">{{ icon('error') }}<p><strong>{{ error }}</strong></p></div>{% endif %}
+{% if step == 'confirm' %}
+<section class="card form-card">
+<form method="post" action="/indexers/merge">
+<input type="hidden" name="old" value="{{ old }}"><input type="hidden" name="to" value="{{ to }}">
+<div class="form-sec">
+  <div class="row">
+  <label>Merge</label>
+  <p><strong class="mono">{{ old }}</strong> <span class="note small">&middot; {{ counts.grabs }} grab{{ '' if counts.grabs==1 else 's' }} and {{ counts.candidates }} check result{{ '' if counts.candidates==1 else 's' }}</span></p>
+  </div>
+  <div class="row">
+  <label>Into</label>
+  <p><strong class="mono">{{ to }}</strong></p>
+  </div>
+  <div class="callout warn" style="max-width:560px">{{ icon('warn') }}<div class="stack-sm">
+    <p><strong>This cannot be undone automatically.</strong> Every grab and check result recorded as &ldquo;{{ old }}&rdquo; is changed to &ldquo;{{ to }}&rdquo;, and the two can no longer be told apart.</p>
+    <p>From now on, anything Radarr or Sonarr still reports as &ldquo;{{ old }}&rdquo; is recorded under &ldquo;{{ to }}&rdquo; too.</p>
+    <label class="chkline"><input type="checkbox" name="confirm" value="1"><span>I understand: merge these two indexers</span></label>
+  </div></div>
+</div>
+<div class="savebar"><a class="btn" href="/indexers/merge?{{ {'old': old, 'to': to}|urlencode }}&amp;back=1">Back</a><button type="submit" class="primary">Merge</button></div>
+</form></section>
+{% else %}
+<section class="card form-card">
+{% if options|length < 2 %}<div class="form-sec"><p class="note">There need to be at least two indexers before anything can be merged. Indexers appear here once Radarr or Sonarr has grabbed something from them.</p></div>
+{% else %}<form method="get" action="/indexers/merge">
+<div class="form-sec">
+  <div class="row">
+  <label for="m-old">From (this name goes away)</label>
+  <select id="m-old" name="old" required>
+    <option value="">Choose the indexer to merge&hellip;</option>
+    {% for o in options if o.data %}<option value="{{ o.name }}" {{ 'selected' if o.name==old }}>{{ o.label }}</option>{% endfor %}
+  </select>
+  </div>
+  <div class="row">
+  <label for="m-to">To (this name stays)</label>
+  <select id="m-to" name="to" required>
+    <option value="">Choose the indexer to keep&hellip;</option>
+    {% for o in options %}<option value="{{ o.name }}" {{ 'selected' if o.name==to }}>{{ o.label }}</option>{% endfor %}
+  </select>
+  <p class="note">You will see what will move, and confirm, on the next screen.</p>
+  </div>
+</div>
+<div class="savebar"><a class="btn" href="/">Cancel</a><button type="submit" class="primary">Continue</button></div>
+</form>{% endif %}
+</section>
+{% if aliases %}<section class="card form-card" id="merged-names" style="margin-top:16px">
+<div class="form-sec">
+  <h2>Merged names ({{ aliases|length }})</h2>
+  <p class="note">These names were merged into another indexer. Anything still reported under the old name is recorded under the new one.</p>
+  <ul class="stack-sm" style="list-style:none;padding:0;margin:0">{% for a in aliases %}<li><span class="mono">{{ a.old }}</span> &rarr; <span class="mono">{{ a.new }}</span>
+  <form method="post" action="/indexers/alias/forget" style="display:inline"><input type="hidden" name="old" value="{{ a.old }}"><button type="submit" class="linkish">Stop mapping</button></form></li>{% endfor %}</ul>
+  <p class="note small">Stopping a mapping does not split what was already merged. It only keeps new grabs under the old name.</p>
+</div></section>{% endif %}
+{% endif %}
+{% endblock %}

@@ -41,7 +41,7 @@ After a grab, at your check times (5 minutes and 24 hours by default), IndexWatc
 
 Why search again instead of reading it from Radarr/Sonarr? Their history only records the release they grabbed, not what the other indexers offered at that moment, and a grab often comes from an RSS feed that never asks every indexer.
 
-**API limits:** each check is roughly one search per indexer, so every extra check time multiplies the number of API hits. If your indexers have daily limits, keep the check times few (Settings, Checks).
+**API limits:** each check is roughly one search per indexer, so each check time multiplies the number of API hits. If your indexers have daily limits, you can leave the early check empty and search only once per grab (Settings, Checks).
 
 ## How is this different from Prowlarr and NZBHydra2 stats?
 
@@ -131,6 +131,8 @@ Each instance has an **ID** (`radarr`, `radarr2`, `sonarr`, ...), its permanent 
 
 Per-indexer numbers pool all instances by default; use the dropdowns to filter by app or client. Indexer names must match across instances to pool, which they do when the same Prowlarr or NZBHydra feeds all of them.
 
+**Merging indexers.** IndexWatch identifies an indexer by its name. If you rename one, or the same indexer appears under two names, open **Merge two indexers** (the note under the table on the Indexers page): pick the old and the new name, check the numbers on the next screen and confirm, and everything recorded under the old name moves to the new one (a merge can't be undone automatically, and **Stop mapping** only affects what arrives later). IndexWatch also remembers the id Radarr and Sonarr give each indexer. When an id comes back under a new name, the Indexers page offers a prefilled merge. It is only a suggestion, never an automatic merge, because ids can be reused (for example after restoring a backup or reinstalling) and two different indexers must not be combined by accident. NZBHydra2 gives a renamed indexer a new id, so a rename there is always a manual merge.
+
 ## Grabs page
 
 Every grab IndexWatch has recorded, newest first, in pages of 50 (or 100 / 250). Search by title, release name or indexer (every word must match); open **Filters** for outcome, indexer, instance and date range (days follow your timezone setting); sort by any column heading, or with the Sort by / Order boxes on a phone. Everything is in the page address, so a filtered view can be bookmarked. "Entire history" means what IndexWatch has stored: an instance's older history is only read back as far as the "days of history" setting when it was added.
@@ -143,7 +145,8 @@ The list on the left switches between sections (Checks, Syncing, Display, Update
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Check times | `5m, 24h` | When to search again after a grab (m/h/d, shortest first, up to four). First = early check, last = final check used by verdicts. Only new grabs use new times: a grab keeps the checks it was created with. |
+| Early check | `5m` | Optional. When to search the first time after a grab (m/h/d), to see how fast each indexer is. Leave empty to skip it. |
+| Final check | `24h` | The second search, and the one the verdicts use. Must be longer than the early check. Only new grabs use new times: a grab keeps the checks it was created with. |
 | Minimum checks | `30` | Final checks needed before verdicts show |
 | Sync interval | `5` min | How often Radarr/Sonarr history is read |
 | Backfill days | `90` | History read when an instance is first added |
@@ -204,7 +207,7 @@ To upgrade, back up first, then `docker compose pull && docker compose up -d`. T
 
 - Rank is (quality, custom format score). Releases of the same quality (for example Bluray-1080p Remux) are one tier, so a PROPER/REPACK does not outrank another release of that quality; the custom format score decides. (Radarr/Sonarr add a small bump to a PROPER/REPACK's quality weight; IndexWatch ignores it.) Candidates rejected for reasons other than library state (blocklisted, wrong language, below minimum score) are excluded.
 - Failed downloads often come from your Usenet provider's retention or completion rather than the indexer.
-- Each check is a full multi-indexer search. Watch your indexers' API limits if you add many check times.
+- Each check is a full multi-indexer search. Watch your indexers' API limits; the early check is optional.
 - If the database can't be read at start (disk full, wrong permissions, damage), IndexWatch refuses to start and says why. It never moves or replaces the file. Free the disk space or fix the permissions and restart.
 - One shared dashboard password, no usernames and no HTTPS of its own: internal use only (see above).
 
@@ -218,7 +221,7 @@ The pages use a calm "ledger" style with a light and a dark theme. IndexWatch fo
 
 ## Development
 
-Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_exclude` (excluding a grab, and the note when its own indexer returned nothing), `test_scheduling` (new check times only affect new grabs), `test_favicon`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_exclude` (excluding a grab, and the note when its own indexer returned nothing), `test_scheduling` (new check times only affect new grabs), `test_indexers` (merging indexers and the rename hint), `test_favicon`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## About this project
 

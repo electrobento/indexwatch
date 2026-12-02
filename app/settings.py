@@ -67,10 +67,21 @@ def apply():
 TUNING = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections")
 _DUR = re.compile(r"^(\d+(?:\.\d+)?)([smhd])$")
 
+def _split_offsets(offs):
+    """Stored check times -> the two the verdicts use. A single time is the final check. Anything in between is returned as
+    `extra_checks`: older versions allowed up to four, and those still run, but only the first and the last count."""
+    return {"early_check": offs[0] if len(offs) > 1 else "", "final_check": offs[-1] if offs else "",
+            "extra_checks": offs[1:-1]}
+
+def norm_offsets(text):
+    return ",".join(x.strip().lower() for x in (text or "").split(",") if x.strip())
+
 def current():
     """Stored values as the form shows them."""
     d = {k: get(k, cfg.SETTING_ENV[k][1]) for k in cfg.SETTING_ENV}
-    d["probe_offsets"] = ", ".join(x.strip() for x in d["probe_offsets"].split(",") if x.strip())
+    offs = [x.strip() for x in d["probe_offsets"].split(",") if x.strip()]
+    d["probe_offsets"] = ", ".join(offs)
+    d.update(_split_offsets(offs))
     d["ignorable_rejections"] = "\n".join(x.strip() for x in d["ignorable_rejections"].split(",") if x.strip())
     d["public_url"] = get("public_url", "")
     d["update_check"] = "0" if (d["update_check"] or "").strip().lower() in ("0", "false", "no", "off", "") else "1"
@@ -79,30 +90,46 @@ def current():
 def defaults():
     d = {k: v[1] for k, v in cfg.SETTING_ENV.items() if k in TUNING}
     d["probe_offsets"] = ", ".join(d["probe_offsets"].split(","))
+    d.update(_split_offsets([x.strip() for x in d["probe_offsets"].split(",") if x.strip()]))
     d["ignorable_rejections"] = "\n".join(d["ignorable_rejections"].split(","))
     return d
 
 def validate(f):
     """f: raw form values. Returns (clean values as stored, {field: message}). Nothing is saved here."""
     out, err = {}, {}
-    # check times
-    parts = [x.strip().lower() for x in re.split(r"[,\s]+", f.get("probe_offsets", "")) if x.strip()]
-    secs = []
-    for x in parts:
+    # check times: the form has an early and a final field; callers that send one list (probe_offsets) still work
+    def secs_of(x):
         m = _DUR.match(x)
-        secs.append(float(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else None)
-    if not parts:
-        err["probe_offsets"] = "Enter at least one check time, for example 5m, 24h."
-    elif any(v is None for v in secs):
-        err["probe_offsets"] = "Use a number and a unit (m = minutes, h = hours, d = days), separated by commas, for example 5m, 24h."
-    elif len(parts) > 4:
-        err["probe_offsets"] = "Use at most four check times."
-    elif any(v < 60 or v > 30 * 86400 for v in secs):
-        err["probe_offsets"] = "Each check time must be between 1 minute and 30 days."
-    elif any(b <= a for a, b in zip(secs, secs[1:])):
-        err["probe_offsets"] = "List the check times from shortest to longest, without repeats."
+        return float(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else None
+    if "final_check" in f or "early_check" in f:
+        early, final = (f.get("early_check") or "").strip().lower(), (f.get("final_check") or "").strip().lower()
+        for key, x, label in (("early_check", early, "early"), ("final_check", final, "final")):
+            if not x:
+                if key == "final_check":
+                    err[key] = "Enter the final check time, for example 24h."
+            elif secs_of(x) is None:
+                err[key] = "Use a number and a unit (m = minutes, h = hours, d = days), for example 5m or 24h."
+            elif not 60 <= secs_of(x) <= 30 * 86400:
+                err[key] = f"The {label} check must be between 1 minute and 30 days."
+        if not err and early and secs_of(early) >= secs_of(final):
+            err["early_check"] = "The early check must be shorter than the final check."
+        if not err:
+            out["probe_offsets"] = ",".join(x for x in (early, final) if x)
     else:
-        out["probe_offsets"] = ",".join(parts)
+        parts = [x.strip().lower() for x in re.split(r"[,\s]+", f.get("probe_offsets", "")) if x.strip()]
+        secs = [secs_of(x) for x in parts]
+        if not parts:
+            err["probe_offsets"] = "Enter at least one check time, for example 5m, 24h."
+        elif any(v is None for v in secs):
+            err["probe_offsets"] = "Use a number and a unit (m = minutes, h = hours, d = days), separated by commas, for example 5m, 24h."
+        elif len(parts) > 4:
+            err["probe_offsets"] = "Use at most four check times."
+        elif any(v < 60 or v > 30 * 86400 for v in secs):
+            err["probe_offsets"] = "Each check time must be between 1 minute and 30 days."
+        elif any(b <= a for a, b in zip(secs, secs[1:])):
+            err["probe_offsets"] = "List the check times from shortest to longest, without repeats."
+        else:
+            out["probe_offsets"] = ",".join(parts)
     # numbers
     def number(key, cast, lo, hi, label):
         try:

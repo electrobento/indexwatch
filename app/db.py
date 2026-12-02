@@ -54,6 +54,27 @@ CREATE TABLE IF NOT EXISTS instances (
   removed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS indexer_alias (
+  old TEXT PRIMARY KEY,
+  new TEXT NOT NULL,
+  merged_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS indexer_seen (
+  instance TEXT NOT NULL,
+  ext_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY(instance, ext_id)
+);
+CREATE TABLE IF NOT EXISTS indexer_hint (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  instance TEXT NOT NULL,
+  ext_id INTEGER NOT NULL,
+  old_name TEXT NOT NULL,
+  new_name TEXT NOT NULL,
+  noticed_at TEXT NOT NULL,
+  dismissed INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(instance, ext_id, old_name, new_name)
+);
 CREATE INDEX IF NOT EXISTS ix_grabs_inst ON grabs(source, instance, download_id);
 CREATE INDEX IF NOT EXISTS ix_grabs_when ON grabs(grabbed_at);
 CREATE INDEX IF NOT EXISTS ix_probes_grab ON probes(grab_id);
@@ -93,7 +114,7 @@ def _set_aside_old(path):
             os.replace(path + suffix, dest + suffix)
     return dest
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 def _migrate(c):
     """Bring an older database up to date in place. Add a step here for every future schema change."""

@@ -112,7 +112,7 @@
     <p class="note small" id="wiz-tz-note" hidden>Filled in from your browser. Change it if that is not right.</p>
     <div class="actions"><button type="submit" class="primary">Save and continue</button></div>
   </form>
-  <div class="callout">{{ icon('info') }}<div class="stack-sm"><p><strong>How the checks work.</strong> After each grab, IndexWatch asks Radarr/Sonarr to search again at <b>{{ v.probe_offsets }}</b> (the first is the <em>early</em> check, the last is the <em>final</em> check that verdicts use). Verdicts appear once there are <b>{{ v.min_sample }}</b> final checks.</p>
+  <div class="callout">{{ icon('info') }}<div class="stack-sm"><p><strong>How the checks work.</strong> After each grab, IndexWatch asks Radarr/Sonarr to search again.{% if v.early_check %} The <em>early check</em> at <b>{{ v.early_check }}</b> shows how fast each indexer is, and the{% else %} The{% endif %} <em>final check</em> at <b>{{ v.final_check }}</b> is the one the verdicts use. Verdicts appear once there are <b>{{ v.min_sample }}</b> final checks.</p>
   <p>The defaults suit most people. You can change them later under Settings &rarr; Checks.</p></div></div>
   <div class="wiz-nav"><a class="btn" href="/wizard/webhooks">Back</a><div class="actions"><a class="skip" href="/wizard/done">Skip this step</a></div></div>
 </section>

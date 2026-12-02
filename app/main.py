@@ -9,7 +9,7 @@ from markupsafe import Markup
 import hashlib
 import urllib.parse
 import zoneinfo
-from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, instances, settings, store, updates, worker
+from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, indexers, instances, settings, store, updates, worker
 from .arr import Arr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -131,7 +131,7 @@ async def _demo_gate(request: Request, call_next):
         r = T.TemplateResponse(request, "demo_blocked.html", {"bare": True}, status_code=403)
     elif path.startswith("/export/"):
         r = JSONResponse({"error": "exports are turned off in the demo"}, status_code=404)
-    elif path in ("/setup", "/login", "/export", "/wizard") or path.startswith("/wizard/"):
+    elif path in ("/setup", "/login", "/export", "/wizard") or path.startswith("/wizard/") or path.startswith("/indexers/"):
         r = RedirectResponse("/", status_code=303)
     else:
         r = await call_next(request)
@@ -462,9 +462,11 @@ def settings_page(request: Request, done: str = ""):
     return _settings_page(request, flash=SETTINGS_FLASH.get(done))
 
 # Each section of the Settings page is its own form and saves on its own. A post without a section (older callers) saves everything it carries.
-SETTINGS_SECTIONS = {"checks": ("probe_offsets", "min_sample"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",), "updates": ("update_check",),
+SETTINGS_SECTIONS = {"checks": ("early_check", "final_check", "min_sample"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",), "updates": ("update_check",),
                      "rejections": ("ignorable_rejections",), "webhooks": ("public_url",)}
-SETTINGS_FIELDS = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections", "tz", "public_url")
+SETTINGS_FIELDS = ("early_check", "final_check", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections", "tz", "public_url")
+
+STORED_AS = {"early_check": "probe_offsets", "final_check": "probe_offsets"}     # form field -> the setting it is stored in
 
 @app.post("/settings")
 async def settings_save(request: Request):
@@ -474,7 +476,7 @@ async def settings_save(request: Request):
     if fields:   # only this section's values change; everything else keeps what is stored
         clean, errors = settings.validate({**settings.current(), **{k: f.get(k, "") for k in fields}})
         errors = {k: v for k, v in errors.items() if k in fields}
-        clean = {k: clean[k] for k in fields if k in clean}
+        clean = {STORED_AS.get(k, k): clean[STORED_AS.get(k, k)] for k in fields if STORED_AS.get(k, k) in clean}
     else:
         clean, errors = settings.validate(f)
     shown = {**settings.current(), **{k: f.get(k, "") for k in (fields or SETTINGS_FIELDS)}}
@@ -482,7 +484,7 @@ async def settings_save(request: Request):
     start = "all" if allview else (sec if fields else "")
     if errors:
         return _settings_page(request, 400, v=shown, errors=errors, start=start)
-    if "probe_offsets" in clean and clean["probe_offsets"] != settings.get("probe_offsets") and not f.get("confirm_offsets"):
+    if "probe_offsets" in clean and clean["probe_offsets"] != settings.norm_offsets(settings.get("probe_offsets")) and not f.get("confirm_offsets"):
         return _settings_page(request, 400, v=shown, need_confirm=True, start=start or "checks",
                               errors={"probe_offsets": "Changing the check times only affects new grabs. Tick the box below to confirm."})
     settings.save(clean)
@@ -493,7 +495,7 @@ async def settings_save(request: Request):
 async def settings_defaults(request: Request):
     f = await _form(request)
     clean, errors = settings.validate({**settings.current(), **settings.defaults()})
-    if clean["probe_offsets"] != settings.get("probe_offsets") and not f.get("confirm_offsets"):
+    if clean["probe_offsets"] != settings.norm_offsets(settings.get("probe_offsets")) and not f.get("confirm_offsets"):
         return _settings_page(request, 400, start="all" if f.get("view") == "all" else "defaults", defaults_confirm=True,
                               defaults_error="Putting the defaults back would change the check times, which only affects new grabs. "
                                              "Tick the box next to Restore defaults to confirm.")
@@ -567,11 +569,60 @@ def report_json(days: int = 90, source: str = "all", instance: str = "all"):
     return analysis.build_report(days, source, instance)
 
 @app.get("/")
-def index(request: Request, days: int = 90, source: str = "all", instance: str = "all"):
+def index(request: Request, days: int = 90, source: str = "all", instance: str = "all", merged: str = "", to: str = "", g: int = 0, k: int = 0):
     names = store.client_names()
+    flash = None
+    if merged and to and not cfg.DEMO:         # shown once, after a merge
+        flash = f"Merged “{merged}” into “{to}”: {g} grab{'' if g == 1 else 's'} and {k} check result{'' if k == 1 else 's'} moved."
     return T.TemplateResponse(request, "index.html", {"r": analysis.build_report(days, source, instance), "days": days,
                                                       "source": source, "instance": instance, "names": names,
-                                                      "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS)})
+                                                      "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS),
+                                                      "hints": [] if cfg.DEMO else indexers.open_hints(), "flash": flash})
+
+# ---- merging indexers (the owner decides; nothing merges on its own)
+# Step 1 picks the two names; step 2 shows what will move and asks for the confirmation. A link with both names filled in
+# (the rename hint's) goes straight to step 2.
+def _merge_page(request, step, status=200, **extra):
+    ctx = {"step": step, "old": "", "to": "", "error": None, "options": indexers.options(), "aliases": indexers.aliases()}
+    ctx.update(extra)
+    if step == "confirm":
+        ctx["counts"] = indexers.counts(ctx["old"])
+    return T.TemplateResponse(request, "merge.html", ctx, status_code=status)
+
+@app.get("/indexers/merge")
+def merge_page(request: Request, old: str = "", to: str = "", back: str = ""):
+    if back or not old or not to:       # step 1, with whatever was chosen so far
+        return _merge_page(request, "pick", old=old, to=to)
+    err = indexers.check_merge(old, to)
+    if err:
+        return _merge_page(request, "pick", 400, old=old, to=to, error=err)
+    return _merge_page(request, "confirm", old=old, to=to)
+
+@app.post("/indexers/merge")
+async def merge_submit(request: Request):
+    f = await _form(request)
+    old, new = f.get("old", ""), f.get("to", "")
+    err = indexers.check_merge(old, new)
+    if err:
+        return _merge_page(request, "pick", 400, old=old, to=new, error=err)
+    if not f.get("confirm"):
+        return _merge_page(request, "confirm", 400, old=old, to=new, error="Tick the box to confirm the merge.")
+    n = indexers.merge(old, new)
+    q = urllib.parse.urlencode({"merged": old, "to": new, "g": n["grabs"], "k": n["candidates"]})
+    return RedirectResponse("/?" + q, status_code=303)
+
+@app.post("/indexers/hint/dismiss")
+async def hint_dismiss(request: Request):
+    f = await _form(request)
+    if (f.get("id") or "").isdigit():
+        indexers.dismiss_hint(int(f["id"]))
+    return RedirectResponse("/", status_code=303)
+
+@app.post("/indexers/alias/forget")
+async def alias_forget(request: Request):
+    f = await _form(request)
+    indexers.forget_alias(f.get("old", ""))
+    return RedirectResponse("/indexers/merge#merged-names", status_code=303)
 
 GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "indexer": "g.indexer COLLATE NOCASE",
               "score": "g.cf_score", "outcome": "g.outcome"}

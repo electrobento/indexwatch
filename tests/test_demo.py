@@ -94,13 +94,16 @@ try:
     token = c.get("/settings").text
     check("sec-updates" not in token and "Update" not in re.sub(r"<[^>]+>", " ", token).replace("Updates", "") and 'id="update-banner"' not in c.get("/").text,
           "demo: no Updates section on the Settings page, no update banner")
+    check("Merge" not in c.get("/").text.replace("Merge requests", "") and "Merged names" not in c.get("/").text, "demo: no merge note or merged-names list on the Indexers page")
+    check(c.get("/indexers/merge?old=x", follow_redirects=False).status_code == 303 and c.get("/indexers/merge?old=x", follow_redirects=False).headers["location"] == "/", "demo: the merge page is closed")
     snap = lambda: (c.get("/api/report.json").text, c.get("/settings").text, c.get("/instances").text)
     s0 = snap()
     posts = [("/settings", {"tz": "Europe/Paris", "section": "display"}), ("/settings/defaults", {}), ("/settings/token", {}),
              ("/instances/add", {"app": "radarr", "name": "x", "url": "http://10.0.0.1:7878", "api_key": "k"}),
              ("/instances/radarr/test", {}), ("/instances/radarr/edit", {"name": "hacked"}), ("/instances/radarr/toggle", {}),
              ("/instances/radarr/remove", {}), ("/logout", {}), ("/login", {"password": "x"}), ("/setup", {"password": "longenough1", "again": "longenough1"}),
-             ("/settings/update-check", {}), ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"})]
+             ("/settings/update-check", {}), ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"}),
+             ("/indexers/merge", {"old": "a", "to": "b", "confirm": "1"}), ("/indexers/hint/dismiss", {"id": "1"}), ("/indexers/alias/forget", {"old": "a"})]
     for path, data in posts:
         r = c.post(path, data=data); check(r.status_code == 403, f"POST {path} is refused (403)")
     check(c.post("/settings", data={"tz": "Europe/Paris"}).headers.get("content-type", "").startswith("text/html") and "read-only demo" in c.post("/settings").text,

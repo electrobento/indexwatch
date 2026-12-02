@@ -31,6 +31,10 @@ def _loop(clients):
                 try:
                     store.sync_history(c)
                     STATUS[c.name] = {"ok": True, "at": store.iso(store.now()), "error": ""}
+                    try:
+                        store.sync_indexers(c)         # only feeds the rename hints: a failure here must not mark the sync as failed
+                    except Exception as e:
+                        log.warning("%s/%s indexer list not read: %s", c.app, c.name, _short(e))
                 except Exception as e:
                     log.exception("%s/%s history sync failed", c.app, c.name)
                     STATUS[c.name] = {"ok": False, "at": store.iso(store.now()), "error": _short(e)}

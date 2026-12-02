@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
 {% set tips = {
- 'indexer': 'The indexer name exactly as Radarr/Sonarr report it. If the same indexer is added twice, each entry is counted separately.',
+ 'indexer': 'The indexer name exactly as Radarr/Sonarr report it. If the same indexer is added twice, or was renamed, each name is counted separately.' ~ ('' if demo else ' Use "Merge two indexers" below the table to combine them.'),
  'grabs': 'Downloads Radarr/Sonarr started from this indexer in the selected window, including season packs. History column: includes grabs from before the re-checks began.',
  'packs': 'Season packs and multi-episode releases among those grabs. They are counted here but never compared, because they cannot be fairly ranked against single episodes.',
  'imported': 'Grabs that finished downloading and were imported into your library.',
@@ -21,6 +21,12 @@
 An indexer is <em>decisive</em> when it was the only one offering the top-ranked release.</p>
 </div>
 </div>
+{% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p><strong>{{ flash }}</strong></p></div>{% endif %}
+{% for h in hints[:5] %}<div class="callout warn" role="note" style="margin-bottom:12px">{{ icon('warn') }}<div class="stack-sm">
+<p><strong>{{ h.instance_name }} now reports an indexer as &ldquo;{{ h.new_name }}&rdquo; that it used to call &ldquo;{{ h.old_name }}&rdquo;.</strong> It is the same indexer id. If you renamed it, merge the two names so its history stays in one row. If you replaced it with a different indexer, ignore this. &ldquo;{{ h.old_name }}&rdquo; has {{ h.counts.grabs }} grab{{ '' if h.counts.grabs==1 else 's' }} and {{ h.counts.candidates }} check result{{ '' if h.counts.candidates==1 else 's' }}.</p>
+<div class="actions"><a class="btn" href="/indexers/merge?{{ {'old': h.old_name, 'to': h.new_name}|urlencode }}">Review merge</a>
+<form method="post" action="/indexers/hint/dismiss"><input type="hidden" name="id" value="{{ h.id }}"><button type="submit">Not a rename</button></form></div>
+</div></div>{% endfor %}
 <form class="filters" method="get" aria-label="Filters">
   <label>Apps
   <select name="source" onchange="this.form.submit()">
@@ -45,9 +51,9 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 {% set vicon = {'Keep':'ok','Drop candidate':'fail','Not enough data':'hourglass','No check data':'minus'} %}
 <div class="scroll"><table class="cards">
 <thead><tr class="grp"><th rowspan="2" class="l sep" style="vertical-align:bottom">{{ cue('indexer','Indexer') }}</th><th colspan="5" class="sep">History &middot; last {{days}} days &middot; {{r.n_grabs}} grabs</th>
-<th colspan="5" class="sep">Re-checks &middot; {{r.n_checked}} grabs{% if r.first_check %} since {{ r.first_check|local }}{% endif %}</th><th rowspan="2" class="l" style="vertical-align:bottom">{{ cue('verdict','Verdict') }}</th></tr>
+<th colspan="{{ 4 if r.single else 5 }}" class="sep">Re-checks &middot; {{r.n_checked}} grabs{% if r.first_check %} since {{ r.first_check|local }}{% endif %}</th><th rowspan="2" class="l" style="vertical-align:bottom">{{ cue('verdict','Verdict') }}</th></tr>
 <tr class="sub">{{ th('grabs','Grabs') }}{{ th('packs','Packs') }}{{ th('imported','Imported') }}{{ th('failed','Failed') }}{{ th('import_rate','Import rate','sep') }}
-{{ th('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{ th('decisive_final','Decisive (' ~ r.final_label ~ ')') }}{{ th('top_final','Top-ranked (' ~ r.final_label ~ ')') }}
+{% if not r.single %}{{ th('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{% endif %}{{ th('decisive_final','Decisive (' ~ r.final_label ~ ')') }}{{ th('top_final','Top-ranked (' ~ r.final_label ~ ')') }}
 {{ th('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ th('avg_gap','Avg score lead','sep') }}</tr></thead>
 <tbody>{% for i in r.indexers %}<tr>
 <td class="name sep">{{i.indexer}}</td>
@@ -56,7 +62,7 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 <td>{{ lbl('imported','Imported') }}{{ gl(i, i.imported, outcome='imported') }}</td>
 <td>{{ lbl('failed','Failed') }}{{ gl(i, i.failed, outcome='failed') }}</td>
 <td class="sep">{{ lbl('import_rate','Import rate') }}{{ '%.0f%%'|format(i.import_rate) if i.import_rate is not none else '–' }}</td>
-<td>{{ lbl('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{ gl(i, i.decisive_early, 'decisive_early') }}</td>
+{% if not r.single %}<td>{{ lbl('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{{ gl(i, i.decisive_early, 'decisive_early') }}</td>{% endif %}
 <td>{{ lbl('decisive_final','Decisive (' ~ r.final_label ~ ')') }}<b>{{ gl(i, i.decisive_final, 'decisive_final') }}</b></td>
 <td>{{ lbl('top_final','Top-ranked (' ~ r.final_label ~ ')') }}{{ gl(i, i.top_final, 'top_final') }}</td>
 <td>{{ lbl('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ gl(i, i.seen_final, 'seen_final') }}</td>
@@ -64,16 +70,17 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 <td class="l verdict-col">{{ lbl('verdict','Verdict') }}<span class="pill {{ 'drop' if i.verdict=='Drop candidate' else ('keep' if i.verdict=='Keep' else '') }}">{{ icon(vicon.get(i.verdict,'minus'),'ic15') }}<span>{{i.verdict}}</span></span></td>
 </tr>{% endfor %}</tbody></table></div>
 <div class="callout">{{ icon('info') }}<div class="stack-sm">
-<p><strong>The table above covers two different time spans.</strong></p>
+<p><strong>About these numbers</strong></p>
 <p><b>History columns</b> (Grabs, Packs, Imported, Failed, Import rate) cover all <b>{{r.n_grabs}}</b> grabs in the last {{days}} days, including history read from Radarr/Sonarr when this app was set up.</p>
 <p><b>Re-check columns</b> (Decisive, Top-ranked, Offered results, Avg score lead) only exist for grabs that had a re-run search: <b>{{r.n_checked}}</b> of those grabs{% if r.first_check %}, since {{ r.first_check|local }} {{ tz_abbrev() }}{% endif %}
-({{r.n_early}} at the {{r.early_label}} check, {{r.n_final}} at the {{r.final_label}} check).</p>
+({% if not r.single %}{{r.n_early}} at the {{r.early_label}} check, {% endif %}{{r.n_final}} at the {{r.final_label}} check).</p>
 {% if r.n_failed_excluded %}<p>{{r.n_failed_excluded}} failed download{{ '' if r.n_failed_excluded==1 else 's' }} {{ 'is' if r.n_failed_excluded==1 else 'are' }} left out of the re-check columns: a failed grab earns no credit, and its retry stands for the episode. {{ 'It stays' if r.n_failed_excluded==1 else 'They stay' }} in Grabs, Failed and Import rate.</p>{% endif %}
 {% if r.n_excluded %}<p>{{r.n_excluded}} grab{{ '' if r.n_excluded==1 else 's' }} you excluded {{ 'is' if r.n_excluded==1 else 'are' }} not counted anywhere. <a href="/grabs?counted=excluded&amp;days={{days}}{{ '&amp;source=' ~ source if source in ('radarr','sonarr') }}{{ '&amp;client=' ~ (instance|urlencode) if instance != 'all' }}">Review {{ 'it' if r.n_excluded==1 else 'them' }}</a>.</p>{% endif %}
 {% if r.n_final < r.min_sample %}<p>Verdicts need at least {{r.min_sample}} final checks; {{r.min_sample - r.n_final}} to go.</p>{% endif %}
 <p>Hover, tap or focus any column heading for its definition. Click a number to see the grabs behind it.</p>
 </div></div>
 <p class="note">Imported and failed counts come from Radarr/Sonarr history. Downloads blocked by a "not an upgrade" warning stay pending, so they are in Grabs but in neither column.
-A "decisive" at {{r.early_label}} that disappears by {{r.final_label}} means the indexer was fast, not unique. Season packs and multi-episode releases are counted under Packs but not compared.</p>
+{% if not r.single %}A "decisive" at {{r.early_label}} that disappears by {{r.final_label}} means the indexer was fast, not unique. {% endif %}Season packs and multi-episode releases are counted under Packs but not compared.</p>
+{% if not demo %}<p class="note">Indexer renamed, or listed twice? <a href="/indexers/merge">Merge two indexers</a>.</p>{% endif %}
 <script>window.TIPS={{ tips|tojson }};</script>
 {% endif %}{% endblock %}

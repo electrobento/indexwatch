@@ -20,6 +20,10 @@ def rel(ix, title, cf, full=False, eps=(1,), rej=None):
 def status():
     return {"appName": "Sonarr", "version": "9.9.9.9"}
 
+@app.get("/api/v3/indexer")
+def indexer_list():
+    return [{"id": 1, "name": "IdxA", "enableInteractiveSearch": True}, {"id": 2, "name": "IdxB", "enableInteractiveSearch": True}]
+
 @app.get("/api/v3/history")
 def history(page: int = 1, pageSize: int = 200, sortKey: str = "", sortDirection: str = "",
             includeSeries: bool = False, includeEpisode: bool = False):

@@ -26,12 +26,23 @@
 <form method="post" action="/settings"><input type="hidden" name="section" value="checks">
 <div class="form-sec">
   <h2 id="h-checks">Checks</h2>
+  <div class="check-pair">
   <div class="row">
-  <label for="s-off">Check times after a grab</label>
-  <input id="s-off" class="mono" type="text" name="probe_offsets" value="{{ v.probe_offsets }}" autocomplete="off" spellcheck="false" {% if errors.get('probe_offsets') %}aria-invalid="true"{% endif %}>
-  {{ err('probe_offsets') }}
-  <p class="note">When to search again after each grab. Use m, h or d, shortest first, up to four. The first is the <em>early</em> check and the last is the <em>final</em> check that the verdicts use. Default: {{ defaults.probe_offsets }}.</p>
+  <label for="s-early">Early check (optional)</label>
+  <input id="s-early" class="short mono" type="text" name="early_check" value="{{ v.early_check }}" placeholder="none" autocomplete="off" spellcheck="false" {% if errors.get('early_check') %}aria-invalid="true"{% endif %}>
+  {{ err('early_check') }}
+  <p class="note">Searches again this long after each grab, to see how fast each indexer is. Leave it empty to skip it. Default: {{ defaults.early_check }}.</p>
   </div>
+  <div class="row">
+  <label for="s-final">Final check</label>
+  <input id="s-final" class="short mono" type="text" name="final_check" value="{{ v.final_check }}" autocomplete="off" spellcheck="false" {% if errors.get('final_check') %}aria-invalid="true"{% endif %}>
+  {{ err('final_check') }}
+  <p class="note">The verdicts are based on this check: which indexers had the best release by then. Default: {{ defaults.final_check }}.</p>
+  </div>
+  </div>
+  <p class="note">Use m, h or d for minutes, hours or days, for example <span class="mono">5m</span> or <span class="mono">24h</span>. The early check must be shorter than the final check.</p>
+  {{ err('probe_offsets') }}
+  {% if v.extra_checks %}<div class="callout warn" style="max-width:560px">{{ icon('warn') }}<p><strong>You have more check times saved: {{ v.probe_offsets }}.</strong> Only the first and the last count in the verdicts. Saving this section keeps {{ v.early_check }} and {{ v.final_check }} and drops {{ v.extra_checks|join(', ') }}, so new grabs stop being searched at {{ 'that time' if v.extra_checks|length == 1 else 'those times' }}. Grabs already made keep all their checks.</p></div>{% endif %}
   <div class="callout warn" style="max-width:560px">{{ icon('warn') }}<div class="stack-sm"><p><strong>Only new grabs use new times.</strong> Past checks keep their old labels, so after a change the verdicts count only grabs checked under the new labels.</p>
   {% if need_confirm %}<label class="chkline"><input type="checkbox" name="confirm_offsets" value="1"><span>I understand: change the check times</span></label>{% endif %}</div></div>
   <div class="row">
