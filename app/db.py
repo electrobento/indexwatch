@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS grabs (
   grabbed_at TEXT NOT NULL,
   outcome TEXT NOT NULL DEFAULT 'pending',
   outcome_at TEXT,
-  kind TEXT NOT NULL DEFAULT 'single'
+  kind TEXT NOT NULL DEFAULT 'single',
+  excluded INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_grabs_dl ON grabs(source, media_id, download_id);
 CREATE TABLE IF NOT EXISTS probes (
@@ -92,7 +93,7 @@ def _set_aside_old(path):
             os.replace(path + suffix, dest + suffix)
     return dest
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 def _migrate(c):
     """Bring an older database up to date in place. Add a step here for every future schema change."""
@@ -101,6 +102,8 @@ def _migrate(c):
                      ("enabled", "INTEGER NOT NULL DEFAULT 1"), ("removed", "INTEGER NOT NULL DEFAULT 0")):
         if col not in cols:
             c.execute(f"ALTER TABLE instances ADD COLUMN {col} {ddl}")
+    if "excluded" not in {r[1] for r in c.execute("PRAGMA table_info(grabs)")}:
+        c.execute("ALTER TABLE grabs ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")      # grabs the owner left out of the statistics
     c.execute("INSERT INTO settings(k,v) VALUES('schema_version',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
               (str(SCHEMA_VERSION),))
     c.commit()

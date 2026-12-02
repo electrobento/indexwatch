@@ -74,6 +74,13 @@ def upsert_grab(g):
                   g.get("kind", "single")))
     return cur.lastrowid, g["grabbed_at"], True
 
+def ensure_probes(grab_id, grabbed_at, kind, created):
+    """Schedule the checks for a grab the first time it is seen. A grab that already has checks keeps exactly those,
+    so changing the check times in Settings only affects new grabs, as the page says. (A grab with no checks at all,
+    such as an old one found by a backfill, is looked at again each sync; it stays too late for any of them.)"""
+    if created or not db.row("SELECT 1 FROM probes WHERE grab_id=?", (grab_id,)):
+        schedule_probes(grab_id, grabbed_at, kind)
+
 def schedule_probes(grab_id, grabbed_at, kind="single"):
     if kind == "pack":
         return  # packs and multi-episode releases are recorded but not compared
@@ -135,7 +142,7 @@ def sync_history(client):
             g = _grab_from_history(src, inst, r, eps)
             if g:
                 gid, gat, created = upsert_grab(g)
-                schedule_probes(gid, gat, g["kind"])
+                ensure_probes(gid, gat, g["kind"], created)
                 n_new += created
         elif et in ("downloadfolderimported", "downloadfailed", "downloadignored") and r.get("downloadId"):
             outcome = {"downloadfolderimported": "imported", "downloadfailed": "failed",

@@ -35,6 +35,7 @@
   <div class="callout warn">{{ icon('warn') }}<p><strong>Avoid one combined entry.</strong> If NZBHydra2 is added once, standing in for all your indexers, Radarr and Sonarr may not report which indexer a release came from, and Hydra may merge identical releases before IndexWatch sees them. IndexWatch could then not tell your indexers apart reliably.</p></div>
   <div class="callout">{{ icon('info') }}<div class="stack-sm"><p><strong>Optional: set priorities, cheapest first.</strong> Radarr and Sonarr use an indexer's priority only as a tiebreaker, when two releases are otherwise equal (1 is highest, 50 is lowest, 25 is the default). With your cheapest indexer first, IndexWatch's Grabs and Import rate columns show what each indexer delivers when it is not the cheaper choice.</p>
   <p>IndexWatch works without this. The check-based columns (Decisive, Top-ranked, Offered results) do not depend on priorities.</p></div></div>
+  <div class="callout">{{ icon('info') }}<p><strong>Optional: quality profiles and custom formats.</strong> IndexWatch ranks the releases an indexer offered the way Radarr and Sonarr do: quality first, then custom format score. Its verdicts are only as meaningful as your profiles. If you have not set yours up yet, the <a href="https://trash-guides.info/" target="_blank" rel="noopener noreferrer">TRaSH Guides</a> explain quality profiles, custom formats and scoring for Radarr and Sonarr, and have a guide for Prowlarr too.</p></div>
   {{ nav(none, '/wizard/connect', 'I have done this', true, true) }}
 </section>
 

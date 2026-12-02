@@ -177,6 +177,7 @@ FILES
 grabs.csv       One row per grab (a download Radarr/Sonarr started). Joins to candidates.csv on grab_id.
 candidates.csv  One row per release offered by an indexer at each re-check of a grab.
 indexers.csv    Per-indexer summary for the same filters (what the dashboard table shows).
+Grabs that the owner excluded from the statistics in the app are not in any of these files.
 
 CONCEPTS
 - Check: a re-search after a grab. The first offset is the "early" check ({early}), the last is the "final" check

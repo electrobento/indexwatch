@@ -2,7 +2,7 @@ import json, logging, os, re
 from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
@@ -146,7 +146,7 @@ async def gate(request: Request, call_next):
     if cfg.DEMO:
         return await _demo_gate(request, call_next)
     path = request.url.path
-    if path == "/health" or path.startswith("/webhook/") or path.startswith("/static/"):   # static files are the look of the page, nothing private
+    if path in ("/health", "/favicon.ico") or path.startswith("/webhook/") or path.startswith("/static/"):   # static files are the look of the page, nothing private
         return await call_next(request)
     if not auth.has_password():
         if path == "/setup":
@@ -233,6 +233,10 @@ def _grab_from_webhook(src, inst, p):
     return {**common, "kind": "single", "media_id": eps[0]["id"],
             "media_title": f"{s.get('title')} {store.ep_label(eps[0])}"}
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.ico"), media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -263,8 +267,8 @@ async def _handle(slot, request):
     if p.get("eventType") == "Grab":
         g = _grab_from_webhook(c.app, c.name, p)
         if g:
-            gid, gat, _ = store.upsert_grab(g)
-            store.schedule_probes(gid, gat, g["kind"])
+            gid, gat, created = store.upsert_grab(g)
+            store.ensure_probes(gid, gat, g["kind"], created)
     return {"ok": True}
 
 # /webhook/radarr, /webhook/radarr2 ... /webhook/sonarr4 : one URL per slot, unaffected by display-name changes
@@ -572,6 +576,7 @@ def index(request: Request, days: int = 90, source: str = "all", instance: str =
 GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "indexer": "g.indexer COLLATE NOCASE",
               "score": "g.cf_score", "outcome": "g.outcome"}
 GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored")
+GRAB_COUNTED = {"": "All grabs", "counted": "Counted in statistics", "excluded": "Excluded from statistics"}
 GRAB_PAGE_SIZES = (50, 100, 250)
 
 def _local_day_utc(day, plus=0):
@@ -588,6 +593,7 @@ def grabs(request: Request):
     q = (qp.get("q") or "").strip()[:200]
     outcome = qp.get("outcome", "all") if qp.get("outcome") in GRAB_OUTCOMES else "all"
     indexer, inst = (qp.get("indexer") or "")[:200], (qp.get("instance") or "")[:100]
+    counted = qp.get("counted", "") if qp.get("counted") in ("counted", "excluded") else ""
     d_from = qp.get("from", "") if _local_day_utc(qp.get("from", "")) else ""
     d_to = qp.get("to", "") if _local_day_utc(qp.get("to", "")) else ""
     sort = qp.get("sort") if qp.get("sort") in GRAB_SORTS else "when"
@@ -628,6 +634,7 @@ def grabs(request: Request):
         where.append("(g.media_title LIKE ? ESCAPE '\\' OR g.release_title LIKE ? ESCAPE '\\' OR g.indexer LIKE ? ESCAPE '\\')")
         args += [like, like, like]
     if outcome != "all": where.append("g.outcome=?"); args.append(outcome)
+    if counted: where.append("g.excluded=?"); args.append(1 if counted == "excluded" else 0)
     if indexer: where.append("g.indexer=?"); args.append(indexer)
     if inst: where.append("g.instance=?"); args.append(inst)
     if d_from: where.append("g.grabbed_at>=?"); args.append(_local_day_utc(d_from))
@@ -647,9 +654,9 @@ def grabs(request: Request):
         g["instance_name"] = names.get(g["instance"], g["instance"])
         g["probes"] = by_grab.get(g["id"], [])
     all_inst = [r["instance"] for r in db.rows("SELECT DISTINCT instance FROM grabs")]
-    f = {"q": q, "outcome": outcome, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per,
+    f = {"q": q, "outcome": outcome, "counted": counted, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per,
          "credit": s_credit, "by": s_by, "days": s_days or "", "source": s_src, "client": s_client}
-    filtered = bool(q or outcome != "all" or indexer or inst or d_from or d_to or s_credit or s_days or s_src or s_client)
+    filtered = bool(q or outcome != "all" or counted or indexer or inst or d_from or d_to or s_credit or s_days or s_src or s_client)
     early, final = cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]
     what = {"decisive_early": f"was the only indexer offering the top-ranked release at the {early} check",
             "decisive_final": f"was the only indexer offering the top-ranked release at the {final} check",
@@ -667,7 +674,17 @@ def grabs(request: Request):
         "grabs": rows, "f": f, "total": total, "page": page, "pages": pages, "filtered": filtered, "scope_note": scope_note,
         "first": (page - 1) * per + 1 if total else 0, "last": min(page * per, total), "sizes": GRAB_PAGE_SIZES,
         "indexers": [r["indexer"] for r in db.rows("SELECT DISTINCT indexer FROM grabs WHERE indexer IS NOT NULL AND indexer<>'' ORDER BY indexer COLLATE NOCASE")],
-        "instances": sorted(((i, names.get(i, i)) for i in all_inst), key=lambda x: x[1].lower()), "outcomes": GRAB_OUTCOMES})
+        "instances": sorted(((i, names.get(i, i)) for i in all_inst), key=lambda x: x[1].lower()), "outcomes": GRAB_OUTCOMES,
+        "counted_opts": GRAB_COUNTED})
+
+@app.post("/grabs/{gid}/exclude")
+async def grab_exclude(request: Request, gid: int):
+    """Leave one grab out of every statistic (or put it back). Nothing is deleted."""
+    f = await _form(request)
+    if not db.row("SELECT 1 FROM grabs WHERE id=?", (gid,)):
+        raise HTTPException(404)
+    db.run("UPDATE grabs SET excluded=? WHERE id=?", (1 if f.get("excluded") == "1" else 0, gid))
+    return RedirectResponse(f"/grabs/{gid}#exclude", status_code=303)
 
 @app.get("/grabs/{gid}")
 def grab(request: Request, gid: int):
@@ -676,8 +693,11 @@ def grab(request: Request, gid: int):
         raise HTTPException(404)
     g["instance_name"] = store.instance_names().get(g["instance"], g["instance"])
     probes = db.rows("SELECT * FROM probes WHERE grab_id=? ORDER BY due_at", (gid,))
+    # the grab's own indexer is "known" if it has returned results in any check (guards against a name that is spelled differently)
+    known = bool(g["indexer"]) and bool(db.row("SELECT 1 FROM candidates WHERE indexer=? LIMIT 1", (g["indexer"],)))
     for p in probes:
         c = db.rows("SELECT * FROM candidates WHERE probe_id=?", (p["id"],))
+        p["own_empty"] = bool(known and p["status"] == "done" and not any(x["indexer"] == g["indexer"] for x in c))
         base = analysis.tier_bases(c)
         c.sort(key=lambda x: (analysis.tier_of(x, base), x["cf_score"] or 0), reverse=True)
         for x in c:

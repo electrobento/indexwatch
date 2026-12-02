@@ -69,6 +69,7 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 <p><b>Re-check columns</b> (Decisive, Top-ranked, Offered results, Avg score lead) only exist for grabs that had a re-run search: <b>{{r.n_checked}}</b> of those grabs{% if r.first_check %}, since {{ r.first_check|local }} {{ tz_abbrev() }}{% endif %}
 ({{r.n_early}} at the {{r.early_label}} check, {{r.n_final}} at the {{r.final_label}} check).</p>
 {% if r.n_failed_excluded %}<p>{{r.n_failed_excluded}} failed download{{ '' if r.n_failed_excluded==1 else 's' }} {{ 'is' if r.n_failed_excluded==1 else 'are' }} left out of the re-check columns: a failed grab earns no credit, and its retry stands for the episode. {{ 'It stays' if r.n_failed_excluded==1 else 'They stay' }} in Grabs, Failed and Import rate.</p>{% endif %}
+{% if r.n_excluded %}<p>{{r.n_excluded}} grab{{ '' if r.n_excluded==1 else 's' }} you excluded {{ 'is' if r.n_excluded==1 else 'are' }} not counted anywhere. <a href="/grabs?counted=excluded&amp;days={{days}}{{ '&amp;source=' ~ source if source in ('radarr','sonarr') }}{{ '&amp;client=' ~ (instance|urlencode) if instance != 'all' }}">Review {{ 'it' if r.n_excluded==1 else 'them' }}</a>.</p>{% endif %}
 {% if r.n_final < r.min_sample %}<p>Verdicts need at least {{r.min_sample}} final checks; {{r.min_sample - r.n_final}} to go.</p>{% endif %}
 <p>Hover, tap or focus any column heading for its definition. Click a number to see the grabs behind it.</p>
 </div></div>

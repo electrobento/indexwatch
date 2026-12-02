@@ -2,6 +2,17 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-01
+
+### Added
+- **Exclude a grab from the statistics.** On a grab's page, **Exclude from statistics** leaves that grab out of every count, the Redundancy page and exports (nothing is deleted, and **Include in statistics again** undoes it). The Grabs list tags excluded grabs and has a Statistics filter; the Indexers page says how many are excluded. Use it when a check went wrong, for example an indexer was unreachable during the search.
+- **A note when a grab's own indexer returned nothing at a check**, since that can mean the search was incomplete. It is only a note: the check still counts, because a removed release looks the same as an unreachable indexer.
+- A favicon that matches the logo, plus a touch icon for phones.
+- The setup guide and the README point to the TRaSH Guides for quality profiles and custom formats.
+
+### Fixed
+- **Changing the check times no longer adds checks to existing grabs.** Every sync re-scheduled checks for grabs it already knew, so a grab that was only minutes old when you changed the times picked up an extra check. A grab now keeps the checks it was created with, and only new grabs use the new times, as the Settings page says.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

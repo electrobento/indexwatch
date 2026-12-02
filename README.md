@@ -59,6 +59,7 @@ IndexWatch asks that question about each grab. After a grab it searches again an
 
   **Avoid a single combined entry** (for example NZBHydra2 added once for all indexers). Radarr/Sonarr may then not report which indexer a release came from, and Hydra may merge identical releases before IndexWatch sees them.
 - **Optional: priorities, cheapest first.** Radarr/Sonarr use an indexer's priority only as a tiebreaker (1 is highest, 50 lowest, 25 default). If your cheapest indexer has the best priority, the Grabs and Import rate columns show what each indexer delivers when it is not the cheaper choice. IndexWatch works without it, and the check-based columns do not depend on it.
+- **Optional: quality profiles and custom formats.** IndexWatch ranks the releases an indexer offered the way Radarr/Sonarr do (quality first, then custom format score), so its verdicts are only as meaningful as your profiles. If yours aren't set up yet, the [TRaSH Guides](https://trash-guides.info/) explain quality profiles, custom formats and scoring for Radarr and Sonarr.
 - A machine that runs Docker, on the same network as Radarr/Sonarr.
 
 ## Quick start
@@ -134,13 +135,15 @@ Per-indexer numbers pool all instances by default; use the dropdowns to filter b
 
 Every grab IndexWatch has recorded, newest first, in pages of 50 (or 100 / 250). Search by title, release name or indexer (every word must match); open **Filters** for outcome, indexer, instance and date range (days follow your timezone setting); sort by any column heading, or with the Sort by / Order boxes on a phone. Everything is in the page address, so a filtered view can be bookmarked. "Entire history" means what IndexWatch has stored: an instance's older history is only read back as far as the "days of history" setting when it was added.
 
+**Excluding a grab.** If something went wrong at the time of a grab, for example an indexer was unreachable during a check so the search came back incomplete, open the grab and choose **Exclude from statistics**. An excluded grab stays in the Grabs list (tagged, and filterable under Filters, Statistics) but is left out of every count, the Redundancy page and exports. Nothing is deleted, and **Include in statistics again** on the same page undoes it. The Indexers page says how many grabs are excluded and links to them. When the indexer a grab came from returned nothing at a check, the grab page says so in a note, as a hint that the search may have failed. The check still counts unless you exclude the grab, because IndexWatch cannot tell an unreachable indexer from one that removed the release.
+
 ## Settings
 
 The list on the left switches between sections (Checks, Syncing, Display, Updates, Rejections to ignore, Webhooks, Webhook token, Restore defaults); **All settings** at the bottom shows them all on one page. Each section has its own Save button and saves independently.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Check times | `5m, 24h` | When to search again after a grab (m/h/d, shortest first, up to four). First = early check, last = final check used by verdicts. Only new grabs use new times: past checks keep their old labels. |
+| Check times | `5m, 24h` | When to search again after a grab (m/h/d, shortest first, up to four). First = early check, last = final check used by verdicts. Only new grabs use new times: a grab keeps the checks it was created with. |
 | Minimum checks | `30` | Final checks needed before verdicts show |
 | Sync interval | `5` min | How often Radarr/Sonarr history is read |
 | Backfill days | `90` | History read when an instance is first added |
@@ -215,7 +218,7 @@ The pages use a calm "ledger" style with a light and a dark theme. IndexWatch fo
 
 ## Development
 
-Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_exclude` (excluding a grab, and the note when its own indexer returned nothing), `test_scheduling` (new check times only affect new grabs), `test_favicon`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## About this project
 

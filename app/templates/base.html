@@ -9,6 +9,9 @@
 if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}
 document.documentElement.setAttribute('data-theme',t);})();
 </script>
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/static/favicon.svg?v={{ asset_v }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{ asset_v }}">
 <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
 </head><body{% if bare %} class="bare"{% endif %}{% if demo %} data-demo{% endif %}>
 {% include "_icons.html" %}

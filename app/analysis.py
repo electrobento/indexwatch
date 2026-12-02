@@ -69,9 +69,10 @@ def analyze(cands, ignorable=None):
 def _cands(probe_id):
     return db.rows("SELECT * FROM candidates WHERE probe_id=?", (probe_id,))
 
-def select_grabs(days, source="all", instance="all"):
+def select_grabs(days, source="all", instance="all", excluded=False):
+    """The grabs behind every statistic. Grabs the owner excluded are left out (excluded=True returns only those)."""
     since = store.iso(store.now() - timedelta(days=days))
-    q, args = "SELECT * FROM grabs WHERE grabbed_at>=?", [since]
+    q, args = "SELECT * FROM grabs WHERE grabbed_at>=? AND excluded=%d" % (1 if excluded else 0), [since]
     if source in ("radarr", "sonarr"):
         q, args = q + " AND source=?", args + [source]
     if instance != "all":
@@ -153,7 +154,7 @@ def build_report(days, source="all", instance="all", collect=None):
     return {"days": days, "source": source, "instance": instance, "n_early": n_early, "n_final": n_final, "early_label": early_label,
             "final_label": final_label, "min_sample": cfg.MIN_SAMPLE, "indexers": out,
             "n_grabs": len(grabs), "n_checked": n_checked, "first_check": first_check,
-            "n_failed_excluded": n_failed_excl}
+            "n_failed_excluded": n_failed_excl, "n_excluded": len(select_grabs(days, source, instance, excluded=True))}
 
 
 def credited_ids(days, source, instance, column, indexer):
