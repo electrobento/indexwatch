@@ -30,7 +30,7 @@
 {% for p in probes %}
 <section class="chk-sec" id="check-{{p.label}}" aria-labelledby="h-{{p.label}}">
 <div class="chk-title"><h2 id="h-{{p.label}}">{{p.label}} check</h2> {{ status(p) }}</div>
-{% if p.own_empty %}<div class="callout warn" role="note">{{ icon('warn') }}<p><strong>{{g.indexer}} supplied this grab but returned nothing at this check.</strong> It may have removed the release, or it may not have been reachable at the time. The result below still counts.{% if not demo and not g.excluded %} If you think the search failed, you can <a href="#exclude">exclude this grab from statistics</a>.{% endif %}</p></div>{% endif %}
+{% if p.own_empty %}<div class="callout warn" role="note">{{ icon('warn') }}<p><strong>{{g.indexer}} supplied this grab but returned nothing at this check.</strong> {% if ix_state %}It is currently {{ 'removed from' if ix_state=='removed' else 'disabled in' }} Radarr/Sonarr, which may be why. {% endif %}It may have removed the release, or it may not have been reachable at the time. The result below still counts.{% if not demo and not g.excluded %} If you think the search failed, you can <a href="#exclude">exclude this grab from statistics</a>.{% endif %}</p></div>{% endif %}
 {% if p.status=='error' %}<p class="note">{{p.error}}</p>
 {% elif not p.cands %}<p class="note">{{ 'No results returned.' if p.status=='done' else 'Not run yet (due ' ~ (p.due_at|local) ~ ' ' ~ tz_abbrev() ~ ').' }}</p>
 {% else %}

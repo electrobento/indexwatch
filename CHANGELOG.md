@@ -2,6 +2,15 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-02
+
+### Added
+- **Removed and disabled indexers are hidden on the Indexers page.** An indexer that is no longer in Radarr/Sonarr (deleted, or disabled in NZBHydra2) is marked **Removed**, and one that is still listed with interactive search switched off (what Prowlarr does when you disable an indexer) is marked **Disabled**. After three days like that, the row is hidden, with a line under the table saying how many are hidden and a link to show them. An indexer that comes back reappears with its history. Their grabs still count in the totals.
+- The grab page note about an indexer that returned nothing at a check now says when that indexer is currently removed or disabled.
+
+### Fixed
+- **Deleted indexers are no longer offered on the Merge page.** IndexWatch remembered every indexer id it had seen and never forgot one, so an indexer you had deleted still appeared as a target. It now drops indexers that leave the list. An indexer with history is still offered, because its history is real.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added

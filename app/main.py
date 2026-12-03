@@ -569,12 +569,23 @@ def report_json(days: int = 90, source: str = "all", instance: str = "all"):
     return analysis.build_report(days, source, instance)
 
 @app.get("/")
-def index(request: Request, days: int = 90, source: str = "all", instance: str = "all", merged: str = "", to: str = "", g: int = 0, k: int = 0):
+def index(request: Request, days: int = 90, source: str = "all", instance: str = "all", merged: str = "", to: str = "", g: int = 0, k: int = 0, show: str = ""):
     names = store.client_names()
     flash = None
     if merged and to and not cfg.DEMO:         # shown once, after a merge
         flash = f"Merged “{merged}” into “{to}”: {g} grab{'' if g == 1 else 's'} and {k} check result{'' if k == 1 else 's'} moved."
-    return T.TemplateResponse(request, "index.html", {"r": analysis.build_report(days, source, instance), "days": days,
+    report = analysis.build_report(days, source, instance)
+    act = {} if cfg.DEMO else indexers.activity()
+    for i in report["indexers"]:
+        i["state"] = (act.get(i["indexer"]) or {}).get("state", "active")
+        i["hidden"] = bool((act.get(i["indexer"]) or {}).get("hidden"))
+    show_all = show == "inactive"
+    n_hidden = sum(1 for i in report["indexers"] if i["hidden"])
+    rows = report["indexers"] if show_all else [i for i in report["indexers"] if not i["hidden"]]
+    base = {"days": days, "source": source, "instance": instance}
+    link = lambda extra: "/?" + urllib.parse.urlencode({**base, **extra})
+    return T.TemplateResponse(request, "index.html", {"r": report, "rows": rows, "n_hidden": n_hidden, "show_all": show_all,
+                                                      "show_url": link({"show": "inactive"}), "hide_url": link({}), "days": days,
                                                       "source": source, "instance": instance, "names": names,
                                                       "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS),
                                                       "hints": [] if cfg.DEMO else indexers.open_hints(), "flash": flash})
@@ -763,4 +774,5 @@ def grab(request: Request, gid: int):
         for x in c:
             if x["is_pack"]:
                 x["rejections"] = x["rejections"] + ["(pack / multi-episode: not compared)"]
-    return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes})
+    st = (indexers.activity().get(g["indexer"]) or {}).get("state") if not cfg.DEMO and g["indexer"] else None
+    return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes, "ix_state": st if st in ("removed", "disabled") else None})

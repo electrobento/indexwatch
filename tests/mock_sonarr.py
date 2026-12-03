@@ -22,7 +22,8 @@ def status():
 
 @app.get("/api/v3/indexer")
 def indexer_list():
-    return [{"id": 1, "name": "IdxA", "enableInteractiveSearch": True}, {"id": 2, "name": "IdxB", "enableInteractiveSearch": True}]
+    return [{"id": 1, "name": "IdxA", "enableRss": True, "enableAutomaticSearch": True, "enableInteractiveSearch": True},
+            {"id": 2, "name": "IdxB", "enableRss": True, "enableAutomaticSearch": True, "enableInteractiveSearch": True}]
 
 @app.get("/api/v3/history")
 def history(page: int = 1, pageSize: int = 200, sortKey: str = "", sortDirection: str = "",

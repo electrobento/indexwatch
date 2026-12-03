@@ -1,10 +1,12 @@
 """Indexer names: merging two names into one, and noticing when Radarr/Sonarr report a different name for the same
 indexer id. Nothing here ever merges on its own. A rename hint only points at a possible rename; the owner decides."""
 import logging
+from datetime import timedelta
 from . import db, store
 
 log = logging.getLogger("indexwatch")
 NOT_MERGEABLE = ("", "(unknown)")
+GRACE_DAYS = 3        # an indexer is only hidden after it has been removed or disabled for this long
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Names the data is stored under
@@ -115,13 +117,16 @@ def forget_alias(old):
 # Rename hints
 # ---------------------------------------------------------------------------------------------------------------------
 def sync_names(slot, items):
-    """items: Radarr/Sonarr's indexer list ([{id, name}]). The first time an id is seen only its name is stored. When a
-    known id comes back under another name, a hint is recorded. It changes no data."""
+    """items: Radarr/Sonarr's indexer list ([{id, name, enableInteractiveSearch}]), read successfully.
+    1. Rename hints: the first time an id is seen only its name is stored. When a known id comes back under another name,
+       a hint is recorded. It changes no data.
+    2. Indexers that left the list are forgotten here, so deleted ones stop being offered as merge targets.
+    3. Whether each name is active, disabled (interactive search off, which is what the checks use) or removed, with the
+       last time it was active, so a short outage does not hide anything."""
     ts = store.iso(store.now())
-    for it in items or []:
-        ext, name = it.get("id"), (it.get("name") or "").strip()
-        if not isinstance(ext, int) or isinstance(ext, bool) or not name:
-            continue
+    items = [it for it in (items or []) if isinstance(it.get("id"), int) and not isinstance(it.get("id"), bool) and (it.get("name") or "").strip()]
+    for it in items:
+        ext, name = it["id"], it["name"].strip()
         prev = db.row("SELECT name FROM indexer_seen WHERE instance=? AND ext_id=?", (slot, ext))
         if not prev:
             db.run("INSERT INTO indexer_seen(instance,ext_id,name) VALUES(?,?,?)", (slot, ext, name))
@@ -130,6 +135,23 @@ def sync_names(slot, items):
             db.run("INSERT OR IGNORE INTO indexer_hint(instance,ext_id,old_name,new_name,noticed_at) VALUES(?,?,?,?,?)",
                    (slot, ext, prev["name"], name, ts))
             log.info("%s: an indexer id now reports a different name; see the Indexers page", slot)
+    ids = [it["id"] for it in items]
+    db.run("DELETE FROM indexer_seen WHERE instance=?" + (" AND ext_id NOT IN (%s)" % ",".join("?" * len(ids)) if ids else ""), (slot, *ids))
+    # activity: a name is active when any entry carrying it has interactive search on (a missing flag counts as on)
+    live = {}
+    for it in items:
+        n = it["name"].strip()
+        live[n] = live.get(n, False) or it.get("enableInteractiveSearch") is not False
+    old = {r["name"]: r for r in db.rows("SELECT name,last_active FROM indexer_status WHERE instance=?", (slot,))}
+    for n, active in live.items():
+        last = ts if active else (old.get(n) or {}).get("last_active") or ts
+        db.run("INSERT INTO indexer_status(instance,name,state,last_active) VALUES(?,?,?,?) "
+               "ON CONFLICT(instance,name) DO UPDATE SET state=excluded.state, last_active=excluded.last_active",
+               (slot, n, "active" if active else "disabled", last))
+    for n in old:
+        if n not in live:
+            db.run("UPDATE indexer_status SET state='removed' WHERE instance=? AND name=?", (slot, n))
+    db.run("INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)", (f"indexer_first:{slot}", ts))
 
 def open_hints():
     """Hints still worth showing: not dismissed, the old name still has data to merge, and the instance still exists. A hint
@@ -149,3 +171,48 @@ def open_hints():
 
 def dismiss_hint(hid):
     db.run("UPDATE indexer_hint SET dismissed=1 WHERE id=?", (hid,))
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Active, disabled or removed
+# ---------------------------------------------------------------------------------------------------------------------
+def activity(now=None):
+    """{indexer name: {"state": active|disabled|removed, "hidden": bool}} for every name with history, or {} when it
+    cannot be judged safely: an enabled instance's indexer list has never been read, or no name in the history matches a
+    name in the live lists (the two may be spelled differently, and everything would look removed).
+    A name is active if it is active in ANY enabled instance; an instance that is only paused still counts as present.
+    It is hidden only once it has been inactive for GRACE_DAYS. A name that was never seen in a list (it was removed before
+    this was recorded) waits GRACE_DAYS from when the lists were first read."""
+    now = now or store.now()
+    insts = db.rows("SELECT slot, enabled FROM instances WHERE removed=0")
+    live = [r["slot"] for r in insts if r["enabled"]]
+    if not live:
+        return {}
+    firsts = []
+    for slot in live:
+        r = db.row("SELECT v FROM kv WHERE k=?", (f"indexer_first:{slot}",))
+        if not r:
+            return {}
+        firsts.append(store.parse(r["v"]))
+    baseline = max(firsts)
+    paused = {r["slot"] for r in insts if not r["enabled"]}
+    by = {}
+    for r in db.rows("SELECT instance,name,state,last_active FROM indexer_status"):
+        if r["instance"] not in {x["slot"] for x in insts}:
+            continue
+        state = "active" if r["instance"] in paused else r["state"]
+        cur = by.setdefault(r["name"], {"state": state, "last": r["last_active"]})
+        rank = {"active": 0, "disabled": 1, "removed": 2}
+        if rank[state] < rank[cur["state"]]:
+            cur["state"] = state
+        if r["last_active"] and (not cur["last"] or r["last_active"] > cur["last"]):
+            cur["last"] = r["last_active"]
+    names = data_names()
+    if not any(by.get(n, {}).get("state") == "active" for n in names):
+        return {}
+    out = {}
+    for n in names:
+        a = by.get(n)
+        state = a["state"] if a else "removed"
+        since = store.parse(a["last"]) if a and a["last"] else baseline
+        out[n] = {"state": state, "hidden": state != "active" and now - since >= timedelta(days=GRACE_DAYS)}
+    return out

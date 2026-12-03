@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS indexer_seen (
   name TEXT NOT NULL,
   PRIMARY KEY(instance, ext_id)
 );
+CREATE TABLE IF NOT EXISTS indexer_status (
+  instance TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL,
+  last_active TEXT,
+  PRIMARY KEY(instance, name)
+);
 CREATE TABLE IF NOT EXISTS indexer_hint (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   instance TEXT NOT NULL,
@@ -114,7 +121,7 @@ def _set_aside_old(path):
             os.replace(path + suffix, dest + suffix)
     return dest
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 def _migrate(c):
     """Bring an older database up to date in place. Add a step here for every future schema change."""
