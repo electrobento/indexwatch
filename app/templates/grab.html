@@ -1,11 +1,12 @@
 {% extends "base.html" %}{% block body %}
 {% macro verdict(p) %}{% if p.status=='error' %}Check failed: {{p.error}}
+{%- elif p.status=='skipped' %}Skipped: the download failed, so this check was not run. A failed grab earns no credit; its retry stands for the episode.
 {%- elif p.status!='done' %}Not run yet (due {{ p.due_at|local }} {{ tz_abbrev() }}).
 {%- elif not p.cands %}No results returned.
 {%- elif not p.a %}No eligible results.
 {%- elif p.a.decisive %}Decisive: <b>{{p.a.top[0]}}</b>{% if p.a.sole_source %} was the only indexer with an eligible result.{% elif p.a.gap_cf is not none %}, leading by {{p.a.gap_cf}} points.{% else %}, ahead on quality: {{ p.a.best[p.a.top[0]].quality }} over {{ p.a.next_quality }}.{% endif %}
 {%- else %}Shared top rank: {{ p.a.top|join(', ') }}.{% endif %}{% endmacro %}
-{% macro status(p) %}<span class="tag {{ 'warn' if p.status=='error' }}">{{ icon({'done':'check','error':'warn'}.get(p.status,'clock'),'ic15') }}<span>{{p.status}}</span></span>{% endmacro %}
+{% macro status(p) %}<span class="tag {{ 'warn' if p.status=='error' }}">{{ icon({'done':'check','error':'warn','skipped':'minus'}.get(p.status,'clock'),'ic15') }}<span>{{p.status}}</span></span>{% endmacro %}
 {% set oicon = {'imported':'ok','failed':'error','ignored':'minus','pending':'clock'} %}
 <div class="head">
 <a class="back" href="/grabs">{{ icon('back','ic18') }}<span>Back to grabs</span></a>

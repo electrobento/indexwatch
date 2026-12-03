@@ -40,6 +40,7 @@ def _loop(clients):
                     STATUS[c.name] = {"ok": False, "at": store.iso(store.now()), "error": _short(e)}
         try:
             _expire_orphans(clients)
+            store.reconcile_probes()           # no searching for a download that already failed
             slots = list(clients)
             due = db.row("SELECT p.id,p.label,p.attempts,g.media_id,g.source,g.instance FROM probes p JOIN grabs g ON g.id=p.grab_id "
                          "WHERE p.status='scheduled' AND p.due_at<=? AND g.instance IN (%s) ORDER BY p.due_at LIMIT 1"

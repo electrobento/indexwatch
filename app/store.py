@@ -151,7 +151,20 @@ def sync_history(client):
             db.run("UPDATE grabs SET outcome=?, outcome_at=? WHERE source=? AND instance=? AND download_id=?",
                    (outcome, iso(parse(r["date"])), src, inst, r["downloadId"]))
     db.run("INSERT OR REPLACE INTO kv VALUES(?,'1')", (ikey,))
+    reconcile_probes()
     log.info("%s/%s history sync: %d events scanned, %d new grabs", src, inst, len(events), n_new)
+
+def reconcile_probes():
+    """A grab whose download failed earns no credit in any check-based number (its retry, a new grab, stands for the
+    episode), so searching for it again only spends the indexers' API calls: its checks that have not run yet are skipped.
+    If a grab stops being failed (for example it is imported by hand later), they go back to waiting. Safe to run any time."""
+    a = db.run("UPDATE probes SET status='skipped', error='download failed' WHERE status='scheduled' AND grab_id IN "
+               "(SELECT id FROM grabs WHERE outcome='failed')").rowcount
+    b = db.run("UPDATE probes SET status='scheduled', error=NULL WHERE status='skipped' AND grab_id IN "
+               "(SELECT id FROM grabs WHERE outcome<>'failed')").rowcount
+    if a or b:
+        log.info("checks for failed downloads: %d skipped, %d put back", a, b)
+    return a, b
 
 def run_probe(client, p):
     db.run("UPDATE probes SET status='running', attempts=attempts+1 WHERE id=?", (p["id"],))

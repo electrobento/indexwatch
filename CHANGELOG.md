@@ -9,6 +9,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The grab page note about an indexer that returned nothing at a check now says when that indexer is currently removed or disabled.
 
 ### Fixed
+- **Failed downloads are no longer searched for.** A failed grab earns no credit in any check-based number (its retry stands for the episode), but its remaining checks still ran and used up your indexers' API calls. Checks that have not run yet are now skipped once the history shows the download failed, and the grab page says so. The early check usually still runs, because the failure often arrives after it. If a grab stops being failed, its checks go back to waiting.
 - **Deleted indexers are no longer offered on the Merge page.** IndexWatch remembered every indexer id it had seen and never forgot one, so an indexer you had deleted still appeared as a target. It now drops indexers that leave the list. An indexer with history is still offered, because its history is real.
 
 ## [0.6.0] - 2026-12-02
