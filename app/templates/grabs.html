@@ -13,7 +13,11 @@
 <p class="note small">Times are shown in {{ tz_abbrev() }}. {% if total %}Showing {{first}}&ndash;{{last}} of {{total}} grab{{ '' if total==1 else 's' }}{% if filtered %} matching your filters{% endif %}.{% else %}{{ 'No grabs match.' if filtered else 'No grabs recorded yet.' }}{% endif %}</p>
 </div>
 {% if scope_note %}<div class="callout scope" role="note">{{ icon('info') }}<p>{{ scope_note }}. <a href="{{ url(credit='', by='', days='', source='', client='') }}">Show all grabs</a>{% if f.credit %}<br><span class="note small">The Indexer column shows where each grab actually came from, which can be a different indexer.</span>{% endif %}</p></div>{% endif %}
-{% set nfilters = (1 if f.outcome != 'all' else 0) + (1 if f.counted else 0) + (1 if f.indexer else 0) + (1 if f.instance else 0) + (1 if f['from'] else 0) + (1 if f['to'] else 0) %}
+{% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p><strong>{{ flash }}</strong></p></div>{% endif %}
+{% if f.checks == 'incomplete' %}<div class="callout warn" role="note">{{ icon('warn') }}<div class="stack-sm"><p><strong>Incomplete checks.</strong> At these checks an indexer was missing from Radarr/Sonarr or switched off, and came back within 3 days, or Radarr/Sonarr reported it as failing. The search probably did not reach it, so these grabs may undercount it. Nothing is excluded unless you choose to.</p>
+{% if n_flagged_counted and not demo %}<form method="post" action="/grabs/exclude-flagged"><button type="submit">Exclude flagged checks ({{ n_flagged_counted }} grab{{ '' if n_flagged_counted == 1 else 's' }})</button></form><p class="note small">This excludes every grab with an incomplete check, not only the ones on this page. You can include each again on its own page.</p>{% endif %}</div></div>
+{% elif f.checks == 'waiting' %}<div class="callout" role="note">{{ icon('info') }}<p>At these checks an indexer was missing or switched off. If it comes back within 3 days of the check, the check is flagged incomplete; if not, it was a deliberate change and nothing is flagged.</p></div>{% endif %}
+{% set nfilters = (1 if f.outcome != 'all' else 0) + (1 if f.counted else 0) + (1 if f.checks else 0) + (1 if f.indexer else 0) + (1 if f.instance else 0) + (1 if f['from'] else 0) + (1 if f['to'] else 0) %}
 <form class="gform" method="get" action="/grabs" aria-label="Search and filter grabs">
   {% for k in ('credit','by','days','source','client') %}{% if f[k] %}<input type="hidden" name="{{k}}" value="{{f[k]}}">{% endif %}{% endfor %}
   <div class="gsearch">
@@ -26,6 +30,7 @@
     <div class="gfields">
       <label>Outcome<select name="outcome"><option value="all">Any outcome</option>{% for o in outcomes %}<option value="{{o}}" {{'selected' if o==f.outcome}}>{{o|capitalize}}</option>{% endfor %}</select></label>
       <label>Statistics<select name="counted">{% for k,l in counted_opts.items() %}<option value="{{k}}" {{'selected' if k==f.counted}}>{{l}}</option>{% endfor %}</select></label>
+      <label>Checks<select name="checks">{% for k,l in flag_opts.items() %}<option value="{{k}}" {{'selected' if k==f.checks}}>{{l}}</option>{% endfor %}</select></label>
       <label>Indexer<select name="indexer"><option value="">All indexers</option>{% for i in indexers %}<option value="{{i}}" {{'selected' if i==f.indexer}}>{{i}}</option>{% endfor %}</select></label>
       <label>Instance<select name="instance"><option value="">All instances</option>{% for slot,nm in instances %}<option value="{{slot}}" {{'selected' if slot==f.instance}}>{{nm}}</option>{% endfor %}</select></label>
       <label>From<input type="date" name="from" value="{{f['from']}}"></label>
@@ -45,7 +50,7 @@
 <td class="l"><span class="lbl">Indexer</span>{{g.indexer}}</td>
 <td><span class="lbl">Score</span>{{ ('+' ~ g.cf_score) if g.cf_score is not none and g.cf_score > 0 else g.cf_score }}</td>
 <td class="l out"><span class="lbl">Outcome</span><span class="pill {{ 'keep' if g.outcome=='imported' else ('drop' if g.outcome=='failed' else '') }}">{{ icon(oicon.get(g.outcome,'clock'),'ic15') }}<span>{{ g.outcome|capitalize }}</span></span></td>
-<td class="l"><span class="lbl">Checks</span><span class="chips">{% if g.kind=='pack' %}<span class="chip">pack, not compared</span>{% endif %}{% for p in g.probes %}<span class="chip {{ 'warn' if p.status=='error' }}">{{ icon(sicon.get(p.status,'clock'),'ic15') }}<span>{{p.label}}: {{p.status}}</span></span>{% endfor %}</span></td></tr>
-{% else %}<tr><td class="l" colspan="6">{% if filtered %}No grabs match these filters. <a href="{{ url(q='', outcome='all', counted='', indexer='', instance='', **{'from': '', 'to': ''}) }}">Clear the filters</a>.{% else %}Nothing yet.{% endif %}</td></tr>{% endfor %}</tbody>
+<td class="l"><span class="lbl">Checks</span><span class="chips">{% if g.kind=='pack' %}<span class="chip">pack, not compared</span>{% endif %}{% for p in g.probes %}<span class="chip {{ 'warn' if p.status=='error' or p.flag=='incomplete' }}">{{ icon('warn' if p.flag=='incomplete' else sicon.get(p.status,'clock'),'ic15') }}<span>{{p.label}}: {{ 'incomplete' if p.flag=='incomplete' else p.status }}</span></span>{% endfor %}</span></td></tr>
+{% else %}<tr><td class="l" colspan="6">{% if filtered %}No grabs match these filters. <a href="{{ url(q='', outcome='all', counted='', checks='', indexer='', instance='', **{'from': '', 'to': ''}) }}">Clear the filters</a>.{% else %}Nothing yet.{% endif %}</td></tr>{% endfor %}</tbody>
 </table></div>
 {{ pager() }}{% endblock %}

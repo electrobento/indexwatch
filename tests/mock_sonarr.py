@@ -25,6 +25,10 @@ def indexer_list():
     return [{"id": 1, "name": "IdxA", "enableRss": True, "enableAutomaticSearch": True, "enableInteractiveSearch": True},
             {"id": 2, "name": "IdxB", "enableRss": True, "enableAutomaticSearch": True, "enableInteractiveSearch": True}]
 
+@app.get("/api/v3/health")
+def health():
+    return []        # nothing failing
+
 @app.get("/api/v3/history")
 def history(page: int = 1, pageSize: int = 200, sortKey: str = "", sortDirection: str = "",
             includeSeries: bool = False, includeEpisode: bool = False):

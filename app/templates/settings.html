@@ -14,6 +14,7 @@
 {% endif %}<a href="#sec-rejections" data-tab="rejections">Rejections to ignore</a>
 <a href="#sec-webhooks" data-tab="webhooks">Webhooks</a>
 <a href="#sec-token" data-tab="token">Webhook token</a>
+<a href="#sec-experimental" data-tab="experimental">Experimental</a>
 <a href="#sec-defaults" data-tab="defaults">Restore defaults</a>
 <span class="sep-line" role="separator"></span>
 <a href="#sec-checks" data-tab="all" class="all">All settings</a>
@@ -50,6 +51,12 @@
   <input id="s-min" class="short num" type="number" name="min_sample" value="{{ v.min_sample }}" min="1" step="1" inputmode="numeric" {% if errors.get('min_sample') %}aria-invalid="true"{% endif %}>
   {{ err('min_sample') }}
   <p class="note">The Indexers page shows "Not enough data" until this many final checks exist. Default: {{ defaults.min_sample }}.</p>
+  </div>
+  <div class="row">
+  <label for="s-mindec">Minimum decisive grabs for Keep</label>
+  <input id="s-mindec" class="short num" type="number" name="min_decisive" value="{{ v.min_decisive }}" min="1" step="1" inputmode="numeric" {% if errors.get('min_decisive') %}aria-invalid="true"{% endif %}>
+  {{ err('min_decisive') }}
+  <p class="note">An indexer needs this many decisive grabs (at the final check) to be marked Keep. One that was decisive fewer times is marked Marginal, and one that was never decisive stays a Drop candidate. With 1, there is no Marginal. Default: {{ defaults.min_decisive }}.</p>
   </div>
 </div>
 <div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
@@ -99,7 +106,7 @@
   <p class="note">About once a day IndexWatch asks GitHub (api.github.com) for the latest release and shows a notice at the top of every page when yours is older. Nothing about your setup, grabs or indexers is sent; GitHub sees your server's address, as with any web request. This is the only internet connection IndexWatch makes. Turn it off and it makes none. To update, run <code>docker compose pull &amp;&amp; docker compose up -d</code>.</p>
   </div>
   <p class="note" id="upd-status">
-  {%- if upd.dev %}You are running a development build ({{ upd.version }}), which never checks for updates.
+  {%- if upd.dev %}You are running a development build of {{ upd.release }}, which never checks for updates.
   {%- elif not upd.on %}You are running {{ upd.version }}. Update checks are off.
   {%- elif upd.ok is none %}You are running {{ upd.version }}. No check has run yet.
   {%- elif upd.ok %}You are running {{ upd.version }}.
@@ -153,8 +160,52 @@
   <form method="post" action="/settings/token"><button type="submit" class="drop">Yes, create a new token</button></form></div>
 </details></section>
 
+<section class="card form-card tabpanel" id="sec-experimental" data-tab="experimental" aria-labelledby="h-exp">
+<form method="post" action="/settings/pricing">
+<div class="form-sec">
+  <div class="actions"><h2 id="h-exp">Experimental</h2><span class="tag adv">Experimental</span></div>
+  <p class="note">Features that are still being tried out. They may change in a later version.</p>
+  <h3>Pricing</h3>
+  <div class="row">
+  <label class="chkline"><input type="checkbox" name="pricing_on" value="1" {{ 'checked' if pricing_on }}><span>Show what each indexer costs per decisive grab</span></label>
+  <p class="note">Adds a Cost column to the Indexers page: what you paid, spread over the months it covers, for the selected window, divided by that indexer's decisive grabs. Indexers marked Lifetime get an &infin; next to their name, and the Redundancy page always keeps them (they still cover grabs, but are never suggested for dropping). When this is off, none of it shows anywhere. Turning it off keeps what you entered below.</p>
+  </div>
+  <div class="row">
+  <label for="s-cur">Currency symbol</label>
+  <input id="s-cur" class="short mono" type="text" name="currency" value="{{ currency }}" maxlength="4" autocomplete="off" {% if errors.get('currency') %}aria-invalid="true"{% endif %}>
+  {{ err('currency') }}
+  </div>
+  <p class="note">For each indexer, enter the <b>total you paid</b> and <b>how many months it covers</b>. Add sale extensions together: $12 for 12 months plus $8 for 6 more is $20 for 18 months. Tick <b>Lifetime</b> for a one-time payment. The end date is optional and only shown as a reminder. Leave a row empty to show no cost.</p>
+  {% if ix_rows %}<div class="scroll"><table class="cards ixform">
+  <thead><tr><th class="l">Indexer</th><th>Total paid</th><th>Months covered</th><th class="l">Lifetime</th><th class="l">Ends or renews (optional)</th></tr></thead>
+  <tbody>{% for x in ix_rows %}<tr{% if x.state != 'active' %} class="dim"{% endif %}>
+  <td class="name l">{{ x.name }}<input type="hidden" name="name_{{ x.i }}" value="{{ x.name }}"></td>
+  <td><span class="lbl">Total paid</span><input class="short num" type="text" name="paid_{{ x.i }}" value="{{ x.paid }}" inputmode="decimal" autocomplete="off" aria-label="Total paid for {{ x.name }}" {% if errors.get('paid_' ~ x.i) %}aria-invalid="true"{% endif %}>{{ err('paid_' ~ x.i) }}</td>
+  <td><span class="lbl">Months covered</span><input class="short num" type="text" name="months_{{ x.i }}" value="{{ x.months }}" data-months="{{ x.i }}"{% if x.life %} style="visibility:hidden"{% endif %} inputmode="decimal" autocomplete="off" aria-label="Months covered for {{ x.name }}" {% if errors.get('months_' ~ x.i) %}aria-invalid="true"{% endif %}>{{ err('months_' ~ x.i) }}</td>
+  <td class="l"><span class="lbl">Lifetime</span><label class="chkline"><input type="checkbox" name="life_{{ x.i }}" value="1" data-life="{{ x.i }}" {{ 'checked' if x.life }} aria-label="{{ x.name }} is a lifetime subscription"><span>Lifetime</span></label></td>
+  <td class="l"><span class="lbl">Ends or renews</span><input class="mid mono" type="text" name="ends_{{ x.i }}" value="{{ x.ends }}" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" aria-label="End or renewal date for {{ x.name }}" {% if errors.get('ends_' ~ x.i) %}aria-invalid="true"{% endif %}>{{ err('ends_' ~ x.i) }}</td>
+  </tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="note">No indexers yet. They appear here once Radarr or Sonarr has been read.</p>{% endif %}
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form>
+<form method="post" action="/settings/limits">
+<div class="form-sec">
+  <h3 id="h-limits">Check limits</h3>
+  <p class="note">Every check is one search that Radarr or Sonarr sends to all of its active indexers, so each check uses one API call on each of them. If an indexer allows only so many searches a day, set a limit here. When a check would take an indexer over its limit for the last 24 hours, that check is skipped (it is not run later), and the grab page says why. Leave a box empty for no limit. Searches Radarr and Sonarr make on their own are not counted here, so leave them some room.</p>
+  {% if ix_rows %}<div class="scroll"><table class="cards ixform">
+  <thead><tr><th class="l">Indexer</th><th>Checks a day (max)</th><th>Used, last 24 hours</th></tr></thead>
+  <tbody>{% for x in ix_rows %}<tr{% if x.state != 'active' %} class="dim"{% endif %}>
+  <td class="name l">{{ x.name }}<input type="hidden" name="name_{{ x.i }}" value="{{ x.name }}"></td>
+  <td><span class="lbl">Checks a day (max)</span><input class="short num" type="number" name="limit_{{ x.i }}" value="{{ x.limit }}" min="1" step="1" inputmode="numeric" placeholder="no limit" aria-label="Daily check limit for {{ x.name }}" {% if errors.get('limit_' ~ x.i) %}aria-invalid="true"{% endif %}>{{ err('limit_' ~ x.i) }}</td>
+  <td><span class="lbl">Used, last 24 hours</span>{{ x.used }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="note">No indexers yet. They appear here once Radarr or Sonarr has been read.</p>{% endif %}
+</div>
+<div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
+</form></section>
+
 <section class="quiet tabpanel" id="sec-defaults" data-tab="defaults" aria-labelledby="h-defaults"><div class="qhead"><div class="stack-sm"><h2 id="h-defaults">Restore defaults</h2>
-<p class="note small">Puts the check times, minimum checks, sync interval, backfill days and ignored rejections back to their defaults. Timezone, address and webhook token are left alone.</p></div></div>
+<p class="note small">Puts the check times, minimum checks, minimum decisive grabs, sync interval, backfill days and ignored rejections back to their defaults. Timezone, address, webhook token, check limits and pricing are left alone.</p></div></div>
 <form method="post" action="/settings/defaults" class="body" style="padding:16px 24px;border-top:1px solid var(--line);background:var(--s-lowest)">
   {% if defaults_error %}<div class="callout bad" role="alert">{{ icon('error') }}<p>{{ defaults_error }}</p></div>{% endif %}
   {% if defaults_confirm %}<label class="chkline"><input type="checkbox" name="confirm_offsets" value="1"><span>I understand: change the check times</span></label>{% endif %}

@@ -85,7 +85,14 @@ class Arr:
         return r.json()
 
     def indexers(self):
-        """The indexers configured in this instance: [{id, name, ...}]. Used only to notice a renamed indexer."""
+        """The indexers configured in this instance: [{id, name, enable flags...}]. Used for rename hints, the active/removed
+        states and the list stored with each check."""
         r = self.c.get("/indexer")
+        r.raise_for_status()
+        return r.json()
+
+    def health(self):
+        """Radarr/Sonarr's health messages. Used only to notice indexers they have put in backoff after failures."""
+        r = self.c.get("/health")
         r.raise_for_status()
         return r.json()

@@ -33,7 +33,8 @@ but dropping both loses it. Tick the indexers you are thinking of <b>dropping</b
 <form method="get" class="card stack" aria-labelledby="drop-h">
   <div class="card-head"><h2 id="drop-h">Which indexers would you drop?</h2><p class="note small">Tick the ones you are considering cancelling.</p></div>
   <input type="hidden" name="days" value="{{days}}"><input type="hidden" name="source" value="{{source}}"><input type="hidden" name="instance" value="{{instance}}">
-  <fieldset class="picks"><legend class="sr">Indexers to drop</legend>{% for n in r.indexers %}<label><input type="checkbox" name="drop" value="{{n}}" {{'checked' if r.custom and n in r.custom.dropped}}><span>{{n}}</span></label>{% endfor %}</fieldset>
+  <fieldset class="picks"><legend class="sr">Indexers to drop</legend>{% for n in r.indexers %}{% if n in r.kept_always %}<label title="Lifetime subscription: always kept"><input type="checkbox" disabled aria-describedby="kept-note"><span>{{n}} {{ icon('infinity','ic15') }}</span></label>{% else %}<label><input type="checkbox" name="drop" value="{{n}}" {{'checked' if r.custom and n in r.custom.dropped}}><span>{{n}}</span></label>{% endif %}{% endfor %}</fieldset>
+  {% if r.kept_always %}<p class="note small" id="kept-note">&infin; Lifetime: always kept, so not offered here. {{ 'It still covers' if r.kept_always|length == 1 else 'They still cover' }} grabs in every result.</p>{% endif %}
   <div class="actions"><button type="submit" class="primary">{{ icon('calc','ic18') }}<span>Show what I would lose</span></button>
   <a class="btn" href="/redundancy?days={{days}}&amp;source={{source}}&amp;instance={{instance|urlencode}}">{{ icon('reset','ic18') }}<span>Reset (untick all)</span></a></div>
 </form>

@@ -11,14 +11,13 @@
  'top_final': 'Times this indexer offered the top-ranked release at the ' ~ r.final_label ~ ' check, alone or tied with other indexers.',
  'seen_final': 'Times this indexer returned at least one usable release at the ' ~ r.final_label ~ ' check. A big gap versus Top-ranked means its best release is usually beaten by another indexer.',
  'avg_gap': 'When decisive: the average custom format score lead over the next-best indexer. Only counted when both were in the same quality tier.',
- 'verdict': 'Keep: decisive at least once. Drop candidate: returned results but was never decisive. No check data: never appeared in a ' ~ r.final_label ~ ' check. Verdicts need ' ~ r.min_sample ~ ' final checks first, and are a prompt to look closer, not an instruction. Removed or Disabled: the indexer is gone from Radarr/Sonarr, or its interactive search is off there, so it gets no new check results.'
+ 'cost': 'What you paid (Settings, Experimental, Pricing), spread over the months it covers, for the last ' ~ days ~ ' days, divided by the decisive grabs at the ' ~ r.final_label ~ ' check. Lifetime: paid once, so dropping it saves nothing. An end date within 30 days is shown under the cost.',
+ 'verdict': ('Keep: decisive at least once.' if r.min_decisive <= 1 else 'Keep: decisive at least ' ~ r.min_decisive ~ ' times. Marginal: decisive, but fewer than ' ~ r.min_decisive ~ ' times.') ~ ' Drop candidate: returned results but was never decisive. No check data: never appeared in a ' ~ r.final_label ~ ' check. Verdicts need ' ~ r.min_sample ~ ' final checks first, and are a prompt to look closer, not an instruction. Removed or Disabled: the indexer is gone from Radarr/Sonarr, or its interactive search is off there, so it gets no new check results.'
 } %}
 {% macro gl(i, n, credit='', outcome='') %}{% if n and i.indexer != '(unknown)' %}{% set q = {'days': days} %}{% if source != 'all' %}{% set _ = q.update({'source': source}) %}{% endif %}{% if instance != 'all' %}{% set _ = q.update({'client': instance}) %}{% endif %}{% if credit %}{% set _ = q.update({'credit': credit, 'by': i.indexer}) %}{% else %}{% set _ = q.update({'indexer': i.indexer}) %}{% if outcome %}{% set _ = q.update({'outcome': outcome}) %}{% endif %}{% endif %}<a class="cnt" href="/grabs?{{ q|urlencode }}" title="Show these {{n}} grab{{ '' if n==1 else 's' }}">{{n}}</a>{% else %}{{n}}{% endif %}{% endmacro %}
 <div class="head-row">
 <div class="head">
 <h1>Indexer value</h1>
-<p class="note">After each grab, Radarr or Sonarr is asked to search again and every indexer's results are ranked (quality first, then custom format score; a PROPER/REPACK counts as the same quality).
-An indexer is <em>decisive</em> when it was the only one offering the top-ranked release.</p>
 </div>
 </div>
 {% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p><strong>{{ flash }}</strong></p></div>{% endif %}
@@ -44,19 +43,21 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
   <noscript><button>Apply</button></noscript>
 </form>
 {% if not n_instances %}<p>No Radarr or Sonarr instance is configured yet. <a href="/wizard">Run the setup guide</a> or <a href="/instances">add one on the Instances page</a>.</p>
-{% elif not r.indexers %}<p>No grabs recorded yet. Once Radarr or Sonarr grabs something, it appears here after the first check runs.</p>{% else %}
+{% elif not r.indexers %}<p>No grabs recorded yet. Once Radarr or Sonarr grabs something, it appears here after the first check runs.</p>
+<p class="note">After each grab, Radarr or Sonarr is asked to search again and every indexer's results are ranked (quality first, then custom format score; a PROPER/REPACK counts as the same quality).
+An indexer is <em>decisive</em> when it was the only one offering the top-ranked release.</p>{% else %}
 {% macro cue(key, label) %}<span class="tipcue" tabindex="0" data-tip="{{key}}">{{label}}</span>{% endmacro %}
 {% macro th(key, label, cls='') %}<th{% if cls %} class="{{cls}}"{% endif %}>{{ cue(key, label) }}</th>{% endmacro %}
 {% macro lbl(key, label) %}<span class="lbl tipcue" tabindex="0" data-tip="{{key}}">{{label}}</span>{% endmacro %}
-{% set vicon = {'Keep':'ok','Drop candidate':'fail','Not enough data':'hourglass','No check data':'minus'} %}
+{% set vicon = {'Keep':'ok','Drop candidate':'fail','Marginal':'warn','Not enough data':'hourglass','No check data':'minus'} %}
 <div class="scroll"><table class="cards">
 <thead><tr class="grp"><th rowspan="2" class="l sep" style="vertical-align:bottom">{{ cue('indexer','Indexer') }}</th><th colspan="5" class="sep">History &middot; last {{days}} days &middot; {{r.n_grabs}} grabs</th>
-<th colspan="{{ 4 if r.single else 5 }}" class="sep">Re-checks &middot; {{r.n_checked}} grabs{% if r.first_check %} since {{ r.first_check|local }}{% endif %}</th><th rowspan="2" class="l" style="vertical-align:bottom">{{ cue('verdict','Verdict') }}</th></tr>
+<th colspan="{{ 4 if r.single else 5 }}" class="sep">Re-checks &middot; {{r.n_checked}} grabs{% if r.first_check %} since {{ r.first_check|local }}{% endif %}</th>{% if pricing %}<th rowspan="2" class="sep" style="vertical-align:bottom">{{ cue('cost','Cost per decisive') }}</th>{% endif %}<th rowspan="2" class="l" style="vertical-align:bottom">{{ cue('verdict','Verdict') }}</th></tr>
 <tr class="sub">{{ th('grabs','Grabs') }}{{ th('packs','Packs') }}{{ th('imported','Imported') }}{{ th('failed','Failed') }}{{ th('import_rate','Import rate','sep') }}
 {% if not r.single %}{{ th('decisive_early','Decisive (' ~ r.early_label ~ ')') }}{% endif %}{{ th('decisive_final','Decisive (' ~ r.final_label ~ ')') }}{{ th('top_final','Top-ranked (' ~ r.final_label ~ ')') }}
 {{ th('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ th('avg_gap','Avg score lead','sep') }}</tr></thead>
 <tbody>{% for i in rows %}<tr{% if i.state != 'active' %} class="dim"{% endif %}>
-<td class="name sep">{{i.indexer}}</td>
+<td class="name sep">{{i.indexer}}{% if pricing and i.lifetime %} <span class="lifetime" title="Lifetime subscription" aria-label="Lifetime subscription" role="img">{{ icon('infinity','ic15') }}</span>{% endif %}</td>
 <td>{{ lbl('grabs','Grabs') }}{{ gl(i, i.grabs) }}</td>
 <td>{{ lbl('packs','Packs') }}{{i.packs}}</td>
 <td>{{ lbl('imported','Imported') }}{{ gl(i, i.imported, outcome='imported') }}</td>
@@ -67,12 +68,16 @@ An indexer is <em>decisive</em> when it was the only one offering the top-ranked
 <td>{{ lbl('top_final','Top-ranked (' ~ r.final_label ~ ')') }}{{ gl(i, i.top_final, 'top_final') }}</td>
 <td>{{ lbl('seen_final','Offered results (' ~ r.final_label ~ ')') }}{{ gl(i, i.seen_final, 'seen_final') }}</td>
 <td class="sep">{{ lbl('avg_gap','Avg score lead') }}{{ '+%.0f'|format(i.avg_gap) if i.avg_gap is not none else '–' }}</td>
-<td class="l verdict-col">{{ lbl('verdict','Verdict') }}{% if i.state != 'active' %}<span class="pill">{{ icon('minus','ic15') }}<span>{{ 'Removed' if i.state=='removed' else 'Disabled' }}</span></span>{% else %}<span class="pill {{ 'drop' if i.verdict=='Drop candidate' else ('keep' if i.verdict=='Keep' else '') }}">{{ icon(vicon.get(i.verdict,'minus'),'ic15') }}<span>{{i.verdict}}</span></span>{% endif %}</td>
+{% if pricing %}<td class="sep">{{ lbl('cost','Cost per decisive') }}{% set c = i.cost %}{% if c.kind == 'lifetime' %}<span class="lifetime" title="Lifetime" aria-label="Lifetime" role="img">{{ icon('infinity','ic18') }}</span>{% elif c.kind == 'cost' %}{{ money(c.per) }}{% else %}–{% endif %}
+{%- if c.ends and c.days_left is not none and c.days_left <= 30 %}<span class="cost-note">{{ 'ended' if c.days_left < 0 else ('ends today' if c.days_left == 0 else 'ends in ' ~ c.days_left ~ ' day' ~ ('' if c.days_left == 1 else 's')) }}</span>{% endif %}</td>{% endif %}
+<td class="l verdict-col">{{ lbl('verdict','Verdict') }}{% if i.state != 'active' %}<span class="pill">{{ icon('minus','ic15') }}<span>{{ 'Removed' if i.state=='removed' else 'Disabled' }}</span></span>{% else %}<span class="pill {{ 'drop' if i.verdict=='Drop candidate' else ('keep' if i.verdict=='Keep' else ('warn' if i.verdict=='Marginal' else '')) }}">{{ icon(vicon.get(i.verdict,'minus'),'ic15') }}<span>{{i.verdict}}</span></span>{% endif %}</td>
 </tr>{% endfor %}</tbody></table></div>
 {% if n_hidden and not show_all %}<p class="note" style="margin-top:12px">{{ n_hidden }} indexer{{ '' if n_hidden==1 else 's' }} removed or disabled in Radarr/Sonarr {{ 'is' if n_hidden==1 else 'are' }} hidden. Their grabs still count in the totals above. <a href="{{ show_url }}">Show {{ 'it' if n_hidden==1 else 'them' }}</a>.</p>
 {% elif n_hidden %}<p class="note" style="margin-top:12px">Showing {{ n_hidden }} removed or disabled indexer{{ '' if n_hidden==1 else 's' }}. <a href="{{ hide_url }}">Hide {{ 'it' if n_hidden==1 else 'them' }}</a>.</p>{% endif %}
 <div class="callout">{{ icon('info') }}<div class="stack-sm">
 <p><strong>About these numbers</strong></p>
+<p>After each grab, Radarr or Sonarr is asked to search again and every indexer's results are ranked (quality first, then custom format score; a PROPER/REPACK counts as the same quality).
+An indexer is <em>decisive</em> when it was the only one offering the top-ranked release.</p>
 <p><b>History columns</b> (Grabs, Packs, Imported, Failed, Import rate) cover all <b>{{r.n_grabs}}</b> grabs in the last {{days}} days, including history read from Radarr/Sonarr when this app was set up.</p>
 <p><b>Re-check columns</b> (Decisive, Top-ranked, Offered results, Avg score lead) only exist for grabs that had a re-run search: <b>{{r.n_checked}}</b> of those grabs{% if r.first_check %}, since {{ r.first_check|local }} {{ tz_abbrev() }}{% endif %}
 ({% if not r.single %}{{r.n_early}} at the {{r.early_label}} check, {% endif %}{{r.n_final}} at the {{r.final_label}} check).</p>

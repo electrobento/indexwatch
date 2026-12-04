@@ -2,6 +2,21 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-03
+
+### Added
+- **Incomplete checks are flagged.** Right before every check, IndexWatch now reads the instance's indexer list (and its health messages) and stores it with the check. This costs no indexer API calls. NZBHydra2 removes an indexer from Radarr/Sonarr when it disables it, also after errors, and Prowlarr switches its search off, so an outage looks like a deliberate change at first. The difference is that the indexer comes back: if an indexer that was missing or switched off at a check is active again within 3 days, that check is flagged **incomplete**. Until then it is **waiting to settle**. An indexer that Radarr/Sonarr themselves report as unavailable because of failures flags the check straight away. Nothing is excluded automatically: the grab page shows the flag and which indexer it was, the Grabs page has a **Checks** filter (Flagged incomplete, Waiting to settle), and **Exclude flagged checks** excludes all flagged grabs in one go.
+- **Run check again.** A grab's page has this button on its final check, for a check that went wrong (for example a network problem). It searches again and replaces that check's results, and the page says when it was run again. If the new search fails, the earlier results stay. The early check cannot be rerun, because a later search cannot show what was on offer just after the grab. ([#15](https://github.com/electrobento/indexwatch/issues/15))
+- **Checks wait after sleep.** When the computer wakes from sleep, or a paused VM resumes, checks are held for 2 minutes so the network and indexers can recover.
+- A failure that the search itself runs into now flags the check too: Radarr/Sonarr's health messages are read before and after each search, including "All indexers are unavailable".
+- **Experimental: check limits.** Settings, **Experimental**, Check limits sets how many checks a day each indexer may be searched by (default: no limit), and shows how many it had in the last 24 hours. Each check searches every active indexer of its instance, so it counts against each of them. A check that would take an indexer over its limit is skipped, and the grab page says why.
+- **Minimum decisive grabs for Keep** (Settings, Checks). The default, 1, is the rule so far, so nothing changes on upgrade. Raise it (for example to 3) and an indexer that was decisive fewer times is marked **Marginal** instead of Keep. One that was never decisive is still a Drop candidate.
+- **Experimental: cost per decisive grab** (Settings, **Experimental**, Pricing; off by default). Enter what you paid for each indexer and how many months that covers (any number; add sale extensions together), or tick Lifetime, plus an optional end date (YYYY-MM-DD). The Indexers page then shows a **Cost per decisive** column: the price spread over the selected window, divided by that indexer's decisive grabs. Lifetime indexers show ∞ in that column and next to their name, and the Redundancy page always keeps them: they still cover grabs, but are never offered for dropping. When it is off, nothing about pricing shows anywhere, and turning it off keeps what you entered. Merging two indexers carries the price over. Exports do not include prices.
+- **`/health` says more.** It now reports whether the database can be read, whether the background worker is running, and when the last history sync finished, and answers 503 when the database or the worker has failed, so Docker marks the container unhealthy.
+- An early check that could not run within 15 minutes of its time (sleep, IndexWatch stopped) is now skipped instead of running late under the early label.
+- The explanation under the "Indexer value" heading moved below the table, into "About these numbers".
+- Local builds now show the version they are built from, for example "0.7.0 (dev build)", at the bottom of every page.
+
 ## [0.6.1] - 2026-12-02
 
 ### Added

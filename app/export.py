@@ -215,8 +215,8 @@ that was grabbed).{named_cols}
 indexers.csv columns
 indexer; grabs; pack_grabs; imported; failed; pending; import_rate_pct (imported / (imported + failed));
 decisive_early; decisive_final; top_ranked_final; offered_results_final (final checks where the indexer returned an
-eligible release); wins_by_quality_tier; avg_score_lead_when_decisive; verdict (Keep | Drop candidate |
-Not enough data | No check data); then the filter and sample metadata: window_days, app_filter, client_filter,
+eligible release); wins_by_quality_tier; avg_score_lead_when_decisive; verdict (Keep | Marginal | Drop
+candidate | Not enough data | No check data; Marginal only appears when "Minimum decisive grabs for Keep" is above 1); then the filter and sample metadata: window_days, app_filter, client_filter,
 early_check, final_check, grabs_checked_early, grabs_checked_final, min_sample_for_verdict, grabs_in_window_all
 (all grabs in the window, across all indexers), grabs_with_any_check (how many of those had a re-check),
 first_check_utc (when re-checks began; no grab before this has check data); failed_grabs_excluded_from_checks.

@@ -2,7 +2,7 @@
 indexer id. Nothing here ever merges on its own. A rename hint only points at a possible rename; the owner decides."""
 import logging
 from datetime import timedelta
-from . import db, store
+from . import db, prefs, store
 
 log = logging.getLogger("indexwatch")
 NOT_MERGEABLE = ("", "(unknown)")
@@ -99,6 +99,9 @@ def merge(old, new):
                       (old, new, store.iso(store.now())))
             c.execute("DELETE FROM indexer_alias WHERE old=new")
             c.execute("UPDATE indexer_hint SET dismissed=1 WHERE old_name=?", (old,))
+            c.execute("UPDATE OR IGNORE probe_lineup SET name=? WHERE name=?", (new, old))
+            c.execute("DELETE FROM probe_lineup WHERE name=?", (old,))                 # both names were in the same check's list
+            prefs.merge_into(c, old, new)                                              # price and daily limit follow the name
             c.commit()
         except Exception:
             c.rollback()
@@ -142,8 +145,11 @@ def sync_names(slot, items):
     for it in items:
         n = it["name"].strip()
         live[n] = live.get(n, False) or it.get("enableInteractiveSearch") is not False
-    old = {r["name"]: r for r in db.rows("SELECT name,last_active FROM indexer_status WHERE instance=?", (slot,))}
+    old = {r["name"]: r for r in db.rows("SELECT name,state,last_active FROM indexer_status WHERE instance=?", (slot,))}
+    from . import lineup
     for n, active in live.items():
+        if active and n in old and old[n]["state"] != "active":
+            lineup.came_back(slot, n, ts)          # an indexer that was missing is back: checks it missed were incomplete
         last = ts if active else (old.get(n) or {}).get("last_active") or ts
         db.run("INSERT INTO indexer_status(instance,name,state,last_active) VALUES(?,?,?,?) "
                "ON CONFLICT(instance,name) DO UPDATE SET state=excluded.state, last_active=excluded.last_active",

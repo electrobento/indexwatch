@@ -82,6 +82,23 @@ CREATE TABLE IF NOT EXISTS indexer_hint (
   dismissed INTEGER NOT NULL DEFAULT 0,
   UNIQUE(instance, ext_id, old_name, new_name)
 );
+CREATE TABLE IF NOT EXISTS indexer_prefs (
+  name TEXT PRIMARY KEY,
+  paid REAL,
+  months REAL,
+  lifetime INTEGER NOT NULL DEFAULT 0,
+  ends TEXT,
+  daily_limit INTEGER
+);
+CREATE TABLE IF NOT EXISTS probe_lineup (
+  probe_id INTEGER NOT NULL REFERENCES probes(id),
+  instance TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL,
+  returned_at TEXT,
+  PRIMARY KEY(probe_id, name)
+);
+CREATE INDEX IF NOT EXISTS ix_lineup_name ON probe_lineup(instance, name);
 CREATE INDEX IF NOT EXISTS ix_grabs_inst ON grabs(source, instance, download_id);
 CREATE INDEX IF NOT EXISTS ix_grabs_when ON grabs(grabbed_at);
 CREATE INDEX IF NOT EXISTS ix_probes_grab ON probes(grab_id);
@@ -121,7 +138,7 @@ def _set_aside_old(path):
             os.replace(path + suffix, dest + suffix)
     return dest
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 def _migrate(c):
     """Bring an older database up to date in place. Add a step here for every future schema change."""
@@ -132,6 +149,12 @@ def _migrate(c):
             c.execute(f"ALTER TABLE instances ADD COLUMN {col} {ddl}")
     if "excluded" not in {r[1] for r in c.execute("PRAGMA table_info(grabs)")}:
         c.execute("ALTER TABLE grabs ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")      # grabs the owner left out of the statistics
+    cols = {r[1] for r in c.execute("PRAGMA table_info(probes)")}
+    for col in ("rerun_requested", "rerun_at", "rerun_error"):              # "Run check again" on the grab page
+        if cols and col not in cols:                       # (SCHEMA has already created the table on a real start)
+            c.execute(f"ALTER TABLE probes ADD COLUMN {col} TEXT")
+    # 7: indexer_prefs (price, lifetime, daily check limit) and probe_lineup (the indexer list at each check) are new tables,
+    # created by SCHEMA above. Nothing existing is changed.
     c.execute("INSERT INTO settings(k,v) VALUES('schema_version',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
               (str(SCHEMA_VERSION),))
     c.commit()

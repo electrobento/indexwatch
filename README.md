@@ -104,7 +104,7 @@ If Radarr/Sonarr can't be reached by name, use the host's IP (`http://192.168.x.
 
 ## First start, login and where settings live
 
-- **Password:** the first time you open the dashboard it asks you to choose one (at least 8 characters, no username). After that every page, the JSON endpoints and the exports need it. `/health` and the webhooks do not (webhooks use their own token). After five wrong guesses in a row, logins are locked for 30 seconds, doubling each time up to 15 minutes.
+- **Password:** the first time you open the dashboard it asks you to choose one (at least 8 characters, no username). After that every page, the JSON endpoints and the exports need it. `/health` and the webhooks do not (webhooks use their own token). `/health` reports whether the database can be read, whether the background worker runs and when the last sync finished, and answers 503 when something has failed (Docker then marks the container unhealthy). It names no instances or indexers. After five wrong guesses in a row, logins are locked for 30 seconds, doubling each time up to 15 minutes.
 - **Forgot it?** `docker exec -it indexwatch python -m app.reset_password` sets a new one and signs everyone out.
 - **Settings live in the database**, edited on the Settings page, and take effect at once. A brand-new install starts with no instances and a random webhook token.
 
@@ -141,15 +141,21 @@ Every grab IndexWatch has recorded, newest first, in pages of 50 (or 100 / 250).
 
 **Excluding a grab.** If something went wrong at the time of a grab, for example an indexer was unreachable during a check so the search came back incomplete, open the grab and choose **Exclude from statistics**. An excluded grab stays in the Grabs list (tagged, and filterable under Filters, Statistics) but is left out of every count, the Redundancy page and exports. Nothing is deleted, and **Include in statistics again** on the same page undoes it. The Indexers page says how many grabs are excluded and links to them. When the indexer a grab came from returned nothing at a check, the grab page says so in a note, as a hint that the search may have failed. The check still counts unless you exclude the grab, because IndexWatch cannot tell an unreachable indexer from one that removed the release.
 
+**Run check again.** If a final check looks wrong (say, a network problem made most indexers fail), the grab's page can run it again. The new results replace the old ones, which are kept if the new search fails. Early checks cannot be rerun. Checks are also held for 2 minutes after the computer wakes from sleep, and an early check that is more than 15 minutes late is skipped.
+
+**Incomplete checks.** Right before every check IndexWatch reads the instance's indexer list and health messages (no indexer API calls) and stores the list with the check. NZBHydra2 removes an indexer from Radarr/Sonarr when it disables it, also after errors, and Prowlarr switches its search off, so at first an outage looks like a deliberate change. If an indexer that was missing or switched off at a check is active again within 3 days, the check is flagged **incomplete**; until then it is **waiting to settle**, and if the indexer stays away nothing is flagged. An indexer Radarr/Sonarr report as unavailable because of failures flags the check at once. Nothing is excluded for you: the grab page explains the flag, Filters, **Checks** lists flagged or waiting grabs, and **Exclude flagged checks** on the flagged list excludes them all (each can be included again on its own page).
+
 ## Settings
 
-The list on the left switches between sections (Checks, Syncing, Display, Updates, Rejections to ignore, Webhooks, Webhook token, Restore defaults); **All settings** at the bottom shows them all on one page. Each section has its own Save button and saves independently.
+The list on the left switches between sections (Checks, Syncing, Display, Updates, Rejections to ignore, Webhooks, Webhook token, Experimental, Restore defaults); **All settings** at the bottom shows them all on one page. Each section has its own Save button and saves independently.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | Early check | `5m` | Optional. When to search the first time after a grab (m/h/d), to see how fast each indexer is. Leave empty to skip it. |
 | Final check | `24h` | The second search, and the one the verdicts use. Must be longer than the early check. Only new grabs use new times: a grab keeps the checks it was created with. |
 | Minimum checks | `30` | Final checks needed before verdicts show |
+| Minimum decisive grabs for Keep | `1` | Decisive grabs an indexer needs to be marked Keep. Fewer (but at least one) is **Marginal**; none is still Drop candidate. With 1 there is no Marginal. |
+| Experimental, Check limits | none | Per indexer: the most checks a day it may be searched by. Each check searches every active indexer of its instance. A check that would go over is skipped, and the grab page says so. Searches Radarr/Sonarr make on their own are not counted. |
 | Sync interval | `5` min | How often Radarr/Sonarr history is read |
 | Backfill days | `90` | History read when an instance is first added |
 | Timezone | `UTC` | Times on the pages and in the log (the database always stays UTC) |
@@ -157,8 +163,11 @@ The list on the left switches between sections (Checks, Syncing, Display, Update
 | Rejections to ignore | library-state phrases | Rejections that only describe your library (already in the queue, file already on disk) and don't disqualify a result. Leave these alone unless you understand the impact. |
 | Address for webhooks | browser address | Used to build the webhook addresses on the Instances page |
 | Webhook token | random | Sent with every webhook; can be regenerated (then update the webhook in each Radarr/Sonarr) |
+| Experimental, Pricing | off | Cost per decisive grab (see below) |
 
-*Restore defaults* resets the first five rows and leaves timezone, update notice, address and token alone.
+*Restore defaults* resets the check times, minimum checks, minimum decisive grabs, sync interval, backfill days and rejections to ignore, and leaves everything else alone.
+
+**Experimental, Pricing.** Off by default, and while it is off nothing about pricing shows anywhere. For each indexer enter the total you paid and how many months it covers (any number: add sale extensions together, so $12 for 12 months plus $8 for 6 more is $20 for 18 months), or tick **Lifetime**, plus an optional end date (YYYY-MM-DD). The Indexers page then has a **Cost per decisive** column: the price spread over the selected window, divided by that indexer's decisive grabs (an end date within 30 days is shown under it). Lifetime indexers get an ∞ next to their name and an ∞ in that column, and the Redundancy page always keeps them: they still cover grabs, but are never offered for dropping. Turning pricing off keeps what you entered, and merging two indexers carries the price to the surviving name. Exports do not include prices.
 
 ## Joint redundancy
 
@@ -177,6 +186,7 @@ It uses each grab's final check and the same filters as the dashboard (apps, cli
 Hover, tap or keyboard-focus any column heading for an explanation of it. On phones each indexer appears as a card.
 
 - **Decisive (final):** this indexer alone offered the top-ranked release. Zero over many grabs suggests it's redundant.
+- **Verdict:** Keep (decisive at least the "minimum decisive grabs" number of times, 1 by default), Marginal (decisive, but fewer times than that), Drop candidate (never decisive), No check data, or Not enough data (fewer final checks than the minimum).
 - **Decisive (early) but not final:** the indexer was fast, not unique. Other indexers caught up.
 - **Top-ranked:** offered the best release, possibly sharing it with others.
 - **Avg score lead:** how many custom format points it beat the next-best indexer by when decisive.
@@ -223,7 +233,7 @@ The pages use a calm "ledger" style with a light and a dark theme. IndexWatch fo
 
 ## Development
 
-Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_exclude` (excluding a grab, and the note when its own indexer returned nothing), `test_scheduling` (new check times only affect new grabs), `test_indexers` (merging indexers and the rename hint), `test_inactive` (hiding removed and disabled indexers), `test_failedskip` (no searching for failed downloads), `test_favicon`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Python 3.12, FastAPI, Jinja2 and SQLite; no front-end build step. To run the tests, install `requirements.txt` and run each file in `tests/` with `python tests/<name>.py`: `test_analysis`, `test_export`, `test_redundancy`, `test_revision` (a PROPER/REPACK does not outrank the same quality), `test_grabpage` (the Top badge and Not counted tags), `test_exportnames` (names in exports only when asked), `test_updates` (the update notice), `test_exclude` (excluding a grab, and the note when its own indexer returned nothing), `test_scheduling` (new check times only affect new grabs), `test_indexers` (merging indexers and the rename hint), `test_inactive` (hiding removed and disabled indexers), `test_failedskip` (no searching for failed downloads), `test_favicon`, `test_auth` (login, first-run setup, one-time import of the environment), `test_instances` (the Instances page), `test_settings` (the Settings page), `test_grabs` (search, filters, sorting and pages on the Grabs page), `test_wizard` (the setup guide), `test_logging` (the webhook token never appears in logs), `test_dbsafety` (a database that can't be read is never moved or replaced), `test_demo` (demo mode is read-only and refuses real data), `test_checkflags` (incomplete checks and check limits), `test_pricing` (Experimental pricing), `test_recheck` (running a check again, waiting after sleep, late early checks), `test_verdicts` (Marginal, the dev build label and `/health`). `tests/mock_radarr.py` and `tests/mock_sonarr.py` are fake servers for trying the app without a real Radarr/Sonarr. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## About this project
 

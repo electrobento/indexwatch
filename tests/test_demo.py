@@ -103,7 +103,9 @@ try:
              ("/instances/radarr/test", {}), ("/instances/radarr/edit", {"name": "hacked"}), ("/instances/radarr/toggle", {}),
              ("/instances/radarr/remove", {}), ("/logout", {}), ("/login", {"password": "x"}), ("/setup", {"password": "longenough1", "again": "longenough1"}),
              ("/settings/update-check", {}), ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"}),
-             ("/indexers/merge", {"old": "a", "to": "b", "confirm": "1"}), ("/indexers/hint/dismiss", {"id": "1"}), ("/indexers/alias/forget", {"old": "a"})]
+             ("/indexers/merge", {"old": "a", "to": "b", "confirm": "1"}), ("/indexers/hint/dismiss", {"id": "1"}), ("/indexers/alias/forget", {"old": "a"}),
+             ("/settings/pricing", {"pricing_on": "1", "name_0": "Harborline", "paid_0": "10", "months_0": "12"}),
+             ("/settings/limits", {"name_0": "Harborline", "limit_0": "1"}), ("/grabs/exclude-flagged", {}), ("/grabs/1/recheck", {})]
     for path, data in posts:
         r = c.post(path, data=data); check(r.status_code == 403, f"POST {path} is refused (403)")
     check(c.post("/settings", data={"tz": "Europe/Paris"}).headers.get("content-type", "").startswith("text/html") and "read-only demo" in c.post("/settings").text,

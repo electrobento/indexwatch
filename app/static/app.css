@@ -446,3 +446,9 @@ button.linkish{min-height:0;padding:0 4px;border:0;background:none;color:var(--p
 button.linkish:hover{background:none;opacity:.8}
 .check-pair{display:flex;flex-wrap:wrap;gap:16px}
 .check-pair .row{flex:1 1 220px;min-width:0}
+/* lifetime subscription mark next to an indexer name (Settings, Experimental, Pricing) */
+td .lifetime{display:inline-flex;vertical-align:-3px}
+td.name .lifetime{display:inline-flex;vertical-align:-2px;margin-left:4px;color:var(--on-s-var)}
+table.ixform input.num{width:7em}
+table.ixform td .err{display:flex;margin-top:4px;text-align:left}
+td .cost-note{display:block;font-family:"Commissioner",system-ui,sans-serif;font-size:12px;line-height:16px;white-space:nowrap;color:var(--on-s-var)}

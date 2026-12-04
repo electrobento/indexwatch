@@ -149,3 +149,12 @@
   var x = document.getElementById('update-dismiss');
   if (x) x.addEventListener('click', function () { b.hidden = true; try { localStorage.setItem('iw-update-hidden', v); } catch (e) {} });
 })();
+
+/* Settings, Experimental, Pricing: a lifetime subscription has no months to enter */
+(function () {
+  [].forEach.call(document.querySelectorAll('input[data-life]'), function (c) {
+    var m = document.querySelector('input[data-months="' + c.getAttribute('data-life') + '"]');
+    if (!m) return;
+    c.addEventListener('change', function () { m.style.visibility = c.checked ? 'hidden' : ''; });
+  });
+})();

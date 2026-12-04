@@ -91,7 +91,7 @@ def notice():
 
 def status():
     """For the Settings page."""
-    return {"version": cfg.VERSION, "dev": parse(cfg.VERSION) is None, "on": bool(cfg.UPDATE_CHECK), "demo": cfg.DEMO,
+    return {"version": cfg.VERSION, "release": cfg.RELEASE, "dev": parse(cfg.VERSION) is None, "on": bool(cfg.UPDATE_CHECK), "demo": cfg.DEMO,
             "latest": STATE["latest"], "ok": STATE["ok"], "error": STATE["error"],
             "checked_at": STATE["checked_at"], "newer": newer(STATE["latest"], cfg.VERSION)}
 

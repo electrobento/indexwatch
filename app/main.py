@@ -9,7 +9,7 @@ from markupsafe import Markup
 import hashlib
 import urllib.parse
 import zoneinfo
-from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, indexers, instances, settings, store, updates, worker
+from . import analysis, arr as arrmod, auth, config as cfg, db, demo, export, indexers, instances, lineup, prefs, settings, store, updates, worker
 from .arr import Arr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -53,7 +53,7 @@ def icon(name, cls=""):
 T.env.globals["icon"] = icon
 T.env.globals["demo"] = cfg.DEMO
 T.env.globals["update_notice"] = updates.notice
-T.env.globals["version"] = cfg.VERSION
+T.env.globals["version"] = cfg.display_version()
 logging.Formatter.converter = staticmethod(lambda secs: datetime.fromtimestamp(secs, store.TZ).timetuple())  # local log times
 CLIENTS = {}  # slot ("radarr", "radarr2", "sonarr3"...) -> Arr
 
@@ -239,7 +239,26 @@ def favicon():
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    """For Docker's health check and monitoring. Open without a login, so it says nothing about instances or indexers.
+    Answers 503 when the database cannot be read or the background worker has stopped (Docker then marks the container
+    unhealthy)."""
+    try:
+        db.row("SELECT count(*) n FROM settings")
+        database = "ok"
+    except Exception:
+        database = "error"
+    if cfg.DEMO:
+        w = "off"                      # the demo never syncs or searches
+    elif worker.alive():
+        w = "running"
+    elif worker.THREAD is None or worker.stop.is_set():
+        w = "stopped"                  # not started yet, or shutting down
+    else:
+        w = "dead"
+    errors = sum(1 for st in worker.STATUS.values() if not st.get("ok"))
+    ok = database == "ok" and w != "dead"
+    body = {"ok": ok, "database": database, "worker": w, "last_sync": worker.LAST_SYNC, "instances_failing": errors}
+    return JSONResponse(body, status_code=200 if ok else 503)
 
 def _auth(token):
     if cfg.WEBHOOK_TOKEN and token != cfg.WEBHOOK_TOKEN:
@@ -450,10 +469,30 @@ def _update_status():
     u["checked_str"] = (store.local(store.iso(datetime.fromtimestamp(u["checked_at"], timezone.utc))) + " " + store.tz_abbrev()) if u["checked_at"] else ""
     return u
 
+def _ix_rows(form=None):
+    """One row per indexer for the per-indexer Settings lists, with what is stored (or what was just typed, after an error)."""
+    stored, used, act = prefs.all_prefs(), lineup.limit_usage(), ({} if cfg.DEMO else indexers.activity())
+    out = []
+    for i, n in enumerate(prefs.names()):
+        p = stored.get(n) or {}
+        def num(v):
+            return "" if v is None else ("%g" % v)
+        row = {"i": i, "name": n, "paid": num(p.get("paid")), "months": num(p.get("months")), "life": bool(p.get("lifetime")),
+               "ends": p.get("ends") or "", "limit": "" if p.get("daily_limit") is None else str(p["daily_limit"]),
+               "used": used.get(n, 0), "state": (act.get(n) or {}).get("state", "active")}
+        if form is not None:
+            j = next((k[5:] for k, v in form.items() if k.startswith("name_") and v == n), None)
+            if j is not None:
+                row.update(paid=form.get(f"paid_{j}", row["paid"]), months=form.get(f"months_{j}", row["months"]),
+                           life=form.get(f"life_{j}", "") in ("1", "on"), ends=form.get(f"ends_{j}", row["ends"]),
+                           limit=form.get(f"limit_{j}", row["limit"]), i=j)
+        out.append(row)
+    return out
+
 def _settings_page(request, status=200, **extra):
     ctx = {"v": settings.current(), "errors": {}, "flash": None, "need_confirm": False, "start": "", "defaults_confirm": False, "defaults_error": None, "token": cfg.WEBHOOK_TOKEN,
            "zones": sorted(zoneinfo.available_timezones()), "tz_now": store.tz_abbrev(), "defaults": settings.defaults(),
-           "upd": _update_status()}
+           "upd": _update_status(), "ix_rows": _ix_rows(extra.pop("ix_form", None)), "pricing_on": prefs.pricing_on(), "currency": prefs.currency()}
     ctx.update(extra)
     return T.TemplateResponse(request, "settings.html", ctx, status_code=status)
 
@@ -462,11 +501,12 @@ def settings_page(request: Request, done: str = ""):
     return _settings_page(request, flash=SETTINGS_FLASH.get(done))
 
 # Each section of the Settings page is its own form and saves on its own. A post without a section (older callers) saves everything it carries.
-SETTINGS_SECTIONS = {"checks": ("early_check", "final_check", "min_sample"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",), "updates": ("update_check",),
+SETTINGS_SECTIONS = {"checks": ("early_check", "final_check", "min_sample", "min_decisive"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",), "updates": ("update_check",),
                      "rejections": ("ignorable_rejections",), "webhooks": ("public_url",)}
-SETTINGS_FIELDS = ("early_check", "final_check", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections", "tz", "public_url")
+SETTINGS_FIELDS = ("early_check", "final_check", "sync_minutes", "backfill_days", "min_sample", "min_decisive", "ignorable_rejections", "tz", "public_url")
 
-STORED_AS = {"early_check": "probe_offsets", "final_check": "probe_offsets"}     # form field -> the setting it is stored in
+STORED_AS = {"early_check": "probe_offsets", "final_check": "probe_offsets"}
+KEEP_IF_ABSENT = ("min_decisive",)       # newer fields: a post without them (an older page or script) keeps the stored value     # form field -> the setting it is stored in
 
 @app.post("/settings")
 async def settings_save(request: Request):
@@ -474,12 +514,12 @@ async def settings_save(request: Request):
     sec = f.get("section", "")
     fields = SETTINGS_SECTIONS.get(sec)
     if fields:   # only this section's values change; everything else keeps what is stored
-        clean, errors = settings.validate({**settings.current(), **{k: f.get(k, "") for k in fields}})
+        clean, errors = settings.validate({**settings.current(), **{k: f.get(k, "") for k in fields if k in f or k not in KEEP_IF_ABSENT}})
         errors = {k: v for k, v in errors.items() if k in fields}
         clean = {STORED_AS.get(k, k): clean[STORED_AS.get(k, k)] for k in fields if STORED_AS.get(k, k) in clean}
     else:
         clean, errors = settings.validate(f)
-    shown = {**settings.current(), **{k: f.get(k, "") for k in (fields or SETTINGS_FIELDS)}}
+    shown = {**settings.current(), **{k: f.get(k, "") for k in (fields or SETTINGS_FIELDS) if k in f or k not in KEEP_IF_ABSENT}}
     allview = f.get("view") == "all"      # saved from the "All settings" view: stay there
     start = "all" if allview else (sec if fields else "")
     if errors:
@@ -501,6 +541,32 @@ async def settings_defaults(request: Request):
                                              "Tick the box next to Restore defaults to confirm.")
     settings.save({k: clean[k] for k in settings.TUNING})
     return RedirectResponse("/settings?done=defaults#" + ("all" if f.get("view") == "all" else "defaults"), status_code=303)
+
+@app.post("/settings/pricing")
+async def settings_pricing(request: Request):
+    """Settings, Experimental, Pricing: the on/off switch and what each indexer cost. Turning it off keeps the prices."""
+    f = await _form(request)
+    clean, errors = prefs.parse_prices(f)
+    if errors:
+        return _settings_page(request, 400, errors=errors, start="experimental", ix_form=f)
+    settings.put("pricing_on", "1" if f.get("pricing_on") in ("1", "on") else "0")
+    settings.put("currency", (f.get("currency") or "").strip() or "$")
+    for r in clean:
+        prefs.save_price(r["name"], r["paid"], r["months"], r["lifetime"], r["ends"])
+    log.info("pricing settings saved")
+    return RedirectResponse("/settings?done=saved#" + ("all" if f.get("view") == "all" else "experimental"), status_code=303)
+
+@app.post("/settings/limits")
+async def settings_limits(request: Request):
+    """Settings, Experimental, Check limits: how many checks a day each indexer may be searched by. Empty is no limit."""
+    f = await _form(request)
+    clean, errors = prefs.parse_limits(f)
+    if errors:
+        return _settings_page(request, 400, errors=errors, start="experimental", ix_form=f)
+    for r in clean:
+        prefs.save_limit(r["name"], r["daily_limit"])
+    log.info("check limits saved")
+    return RedirectResponse("/settings?done=saved#" + ("all" if f.get("view") == "all" else "experimental"), status_code=303)
 
 @app.post("/settings/update-check")
 def settings_update_check(request: Request):
@@ -543,7 +609,7 @@ def export_file(name: str, days: int = 90, source: str = "all", instance: str = 
 def redundancy_page(request: Request, days: int = 90, source: str = "all", instance: str = "all",
                     drop: list[str] = Query(default=[]), page: int = 1):
     f = _filters(days, source, instance)
-    r = analysis.redundancy(drop=drop, **f)
+    r = analysis.redundancy(drop=drop, kept=prefs.lifetime_names(), **f)
     per, rows, pages = 25, [], 1
     if r["custom"]:
         allg = r["custom"]["grabs"]
@@ -558,7 +624,7 @@ def redundancy_page(request: Request, days: int = 90, source: str = "all", insta
 
 @app.get("/api/redundancy.json")
 def redundancy_json(days: int = 90, source: str = "all", instance: str = "all", drop: list[str] = Query(default=[])):
-    r = analysis.redundancy(drop=drop, **_filters(days, source, instance))
+    r = analysis.redundancy(drop=drop, kept=prefs.lifetime_names(), **_filters(days, source, instance))
     if r["custom"]:       # machine-readable output stays anonymous, like the exports: no titles, release names or ids
         strip = lambda x: x and {"quality": x["quality"], "score": x["score"], "indexers": x["indexers"]}
         r["custom"]["grabs"] = [{"kind": g["kind"], "best": strip(g["best"]), "instead": strip(g["instead"])} for g in r["custom"]["grabs"]]
@@ -579,6 +645,13 @@ def index(request: Request, days: int = 90, source: str = "all", instance: str =
     for i in report["indexers"]:
         i["state"] = (act.get(i["indexer"]) or {}).get("state", "active")
         i["hidden"] = bool((act.get(i["indexer"]) or {}).get("hidden"))
+    pricing = prefs.pricing_on()
+    if pricing:
+        stored = prefs.all_prefs()
+        for i in report["indexers"]:
+            p = stored.get(i["indexer"])
+            i["cost"] = prefs.cost(p, days, i.get("decisive_final", 0))
+            i["lifetime"] = bool(p and p.get("lifetime"))
     show_all = show == "inactive"
     n_hidden = sum(1 for i in report["indexers"] if i["hidden"])
     rows = report["indexers"] if show_all else [i for i in report["indexers"] if not i["hidden"]]
@@ -588,7 +661,8 @@ def index(request: Request, days: int = 90, source: str = "all", instance: str =
                                                       "show_url": link({"show": "inactive"}), "hide_url": link({}), "days": days,
                                                       "source": source, "instance": instance, "names": names,
                                                       "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS),
-                                                      "hints": [] if cfg.DEMO else indexers.open_hints(), "flash": flash})
+                                                      "hints": [] if cfg.DEMO else indexers.open_hints(), "flash": flash,
+                                                      "pricing": pricing, "money": prefs.money, "currency": prefs.currency()})
 
 # ---- merging indexers (the owner decides; nothing merges on its own)
 # Step 1 picks the two names; step 2 shows what will move and asks for the confirmation. A link with both names filled in
@@ -639,6 +713,7 @@ GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "
               "score": "g.cf_score", "outcome": "g.outcome"}
 GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored")
 GRAB_COUNTED = {"": "All grabs", "counted": "Counted in statistics", "excluded": "Excluded from statistics"}
+GRAB_FLAGS = {"": "Any", "incomplete": "Flagged incomplete", "waiting": "Waiting to settle"}
 GRAB_PAGE_SIZES = (50, 100, 250)
 
 def _local_day_utc(day, plus=0):
@@ -656,6 +731,7 @@ def grabs(request: Request):
     outcome = qp.get("outcome", "all") if qp.get("outcome") in GRAB_OUTCOMES else "all"
     indexer, inst = (qp.get("indexer") or "")[:200], (qp.get("instance") or "")[:100]
     counted = qp.get("counted", "") if qp.get("counted") in ("counted", "excluded") else ""
+    flag = qp.get("checks", "") if qp.get("checks") in ("incomplete", "waiting") else ""
     d_from = qp.get("from", "") if _local_day_utc(qp.get("from", "")) else ""
     d_to = qp.get("to", "") if _local_day_utc(qp.get("to", "")) else ""
     sort = qp.get("sort") if qp.get("sort") in GRAB_SORTS else "when"
@@ -697,6 +773,7 @@ def grabs(request: Request):
         args += [like, like, like]
     if outcome != "all": where.append("g.outcome=?"); args.append(outcome)
     if counted: where.append("g.excluded=?"); args.append(1 if counted == "excluded" else 0)
+    if flag: where.append("g.id IN (SELECT value FROM json_each(?))"); args.append(json.dumps(lineup.grab_ids(flag)))
     if indexer: where.append("g.indexer=?"); args.append(indexer)
     if inst: where.append("g.instance=?"); args.append(inst)
     if d_from: where.append("g.grabbed_at>=?"); args.append(_local_day_utc(d_from))
@@ -710,15 +787,19 @@ def grabs(request: Request):
     by_grab = {}
     if rows:   # the checks of every grab on this page, in one query
         ids = [g["id"] for g in rows]
-        for p in db.rows(f"SELECT grab_id,label,status FROM probes WHERE grab_id IN ({','.join('?' * len(ids))}) ORDER BY due_at", ids):
+        for p in db.rows(f"SELECT id,grab_id,label,status FROM probes WHERE grab_id IN ({','.join('?' * len(ids))}) ORDER BY due_at", ids):
             by_grab.setdefault(p["grab_id"], []).append(p)
+        flags = lineup.check_flags([p["id"] for ps in by_grab.values() for p in ps if p["status"] == "done"])
+        for ps in by_grab.values():
+            for p in ps:
+                p["flag"] = (flags.get(p["id"]) or {}).get("flag")
     for g in rows:
         g["instance_name"] = names.get(g["instance"], g["instance"])
         g["probes"] = by_grab.get(g["id"], [])
     all_inst = [r["instance"] for r in db.rows("SELECT DISTINCT instance FROM grabs")]
-    f = {"q": q, "outcome": outcome, "counted": counted, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per,
+    f = {"q": q, "outcome": outcome, "counted": counted, "checks": flag, "indexer": indexer, "instance": inst, "from": d_from, "to": d_to, "sort": sort, "dir": "desc" if desc else "asc", "per": per,
          "credit": s_credit, "by": s_by, "days": s_days or "", "source": s_src, "client": s_client}
-    filtered = bool(q or outcome != "all" or counted or indexer or inst or d_from or d_to or s_credit or s_days or s_src or s_client)
+    filtered = bool(q or outcome != "all" or counted or flag or indexer or inst or d_from or d_to or s_credit or s_days or s_src or s_client)
     early, final = cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]
     what = {"decisive_early": f"was the only indexer offering the top-ranked release at the {early} check",
             "decisive_final": f"was the only indexer offering the top-ranked release at the {final} check",
@@ -737,7 +818,22 @@ def grabs(request: Request):
         "first": (page - 1) * per + 1 if total else 0, "last": min(page * per, total), "sizes": GRAB_PAGE_SIZES,
         "indexers": [r["indexer"] for r in db.rows("SELECT DISTINCT indexer FROM grabs WHERE indexer IS NOT NULL AND indexer<>'' ORDER BY indexer COLLATE NOCASE")],
         "instances": sorted(((i, names.get(i, i)) for i in all_inst), key=lambda x: x[1].lower()), "outcomes": GRAB_OUTCOMES,
-        "counted_opts": GRAB_COUNTED})
+        "counted_opts": GRAB_COUNTED, "flag_opts": GRAB_FLAGS, "n_flagged_counted": _flagged_counted(),
+        "flash": {"1": "Grabs with an incomplete check are now excluded from statistics."}.get(qp.get("excluded_flagged", ""))})
+
+def _flagged_counted():
+    """Grabs with an incomplete check that are still counted: what "Exclude flagged checks" would exclude."""
+    ids = lineup.grab_ids("incomplete")
+    if not ids:
+        return 0
+    return db.row("SELECT count(*) n FROM grabs WHERE excluded=0 AND id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))["n"]
+
+@app.post("/grabs/exclude-flagged")
+def grabs_exclude_flagged():
+    """Exclude every grab that has a check flagged incomplete. Each can be included again on its own page."""
+    n = lineup.exclude_flagged()
+    log.info("excluded %d grab(s) with an incomplete check", n)
+    return RedirectResponse("/grabs?checks=incomplete&excluded_flagged=1", status_code=303)
 
 @app.post("/grabs/{gid}/exclude")
 async def grab_exclude(request: Request, gid: int):
@@ -747,6 +843,22 @@ async def grab_exclude(request: Request, gid: int):
         raise HTTPException(404)
     db.run("UPDATE grabs SET excluded=? WHERE id=?", (1 if f.get("excluded") == "1" else 0, gid))
     return RedirectResponse(f"/grabs/{gid}#exclude", status_code=303)
+
+def _can_rerun(g, p):
+    """Only the final check (the one verdicts use) can be run again: a later search cannot say what an early one missed."""
+    return bool(p["label"] == cfg.OFFSETS[-1][0] and p["status"] in ("done", "error") and g["outcome"] != "failed"
+                and g["instance"] in CLIENTS and not cfg.DEMO)
+
+@app.post("/grabs/{gid}/recheck")
+def grab_recheck(gid: int):
+    g = db.row("SELECT * FROM grabs WHERE id=?", (gid,))
+    p = db.row("SELECT * FROM probes WHERE grab_id=? AND label=?", (gid, cfg.OFFSETS[-1][0])) if g else None
+    if not p:
+        raise HTTPException(404)
+    if _can_rerun(g, p):
+        store.request_rerun(p["id"])
+        log.info("grab %d: final check queued to run again", gid)
+    return RedirectResponse(f"/grabs/{gid}#check-{urllib.parse.quote(p['label'])}", status_code=303)
 
 @app.get("/grabs/{gid}")
 def grab(request: Request, gid: int):
@@ -774,5 +886,9 @@ def grab(request: Request, gid: int):
         for x in c:
             if x["is_pack"]:
                 x["rejections"] = x["rejections"] + ["(pack / multi-episode: not compared)"]
+    flags = lineup.check_flags([p["id"] for p in probes if p["status"] == "done"])
+    for p in probes:
+        p["lineup"] = flags.get(p["id"])
+        p["can_rerun"] = _can_rerun(g, p)
     st = (indexers.activity().get(g["indexer"]) or {}).get("state") if not cfg.DEMO and g["indexer"] else None
     return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes, "ix_state": st if st in ("removed", "disabled") else None})

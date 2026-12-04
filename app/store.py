@@ -160,13 +160,84 @@ def reconcile_probes():
     If a grab stops being failed (for example it is imported by hand later), they go back to waiting. Safe to run any time."""
     a = db.run("UPDATE probes SET status='skipped', error='download failed' WHERE status='scheduled' AND grab_id IN "
                "(SELECT id FROM grabs WHERE outcome='failed')").rowcount
-    b = db.run("UPDATE probes SET status='scheduled', error=NULL WHERE status='skipped' AND grab_id IN "
+    b = db.run("UPDATE probes SET status='scheduled', error=NULL WHERE status='skipped' AND error='download failed' AND grab_id IN "
                "(SELECT id FROM grabs WHERE outcome<>'failed')").rowcount
     if a or b:
         log.info("checks for failed downloads: %d skipped, %d put back", a, b)
     return a, b
 
+LATE_ERROR = "too late"
+
+def skip_late_early():
+    """The early check says what was on offer soon after the grab. If it could not run within the grace period (the machine
+    slept, IndexWatch was stopped), running it later would be recorded under a time it does not describe: skip it."""
+    if len(cfg.OFFSETS) < 2:
+        return 0
+    n = db.run("UPDATE probes SET status='skipped', error=? WHERE status='scheduled' AND label=? AND due_at<?",
+               (f"{LATE_ERROR}: it could not run within {cfg.PROBE_GRACE_MIN} minutes of its time", cfg.OFFSETS[0][0],
+                iso(now() - timedelta(minutes=cfg.PROBE_GRACE_MIN)))).rowcount
+    if n:
+        log.info("%d early check%s skipped: too late to run", n, "" if n == 1 else "s")
+    return n
+
+def _store_results(client, pid, results, lineup):
+    """Replace what is recorded for one check with these search results and this indexer list."""
+    db.run("DELETE FROM candidates WHERE probe_id=?", (pid,))
+    aliases = indexers.alias_map()
+    for r in results:
+        pack = 1 if (r.get("fullSeason") or len(r.get("episodeNumbers") or []) > 1) else 0
+        db.run("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,"
+               "rejections,is_pack) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (pid, r.get("guid"), indexers.canon(r.get("indexer"), aliases), r.get("title"),
+                ((r.get("quality") or {}).get("quality") or {}).get("name"),
+                r.get("qualityWeight") or 0, r.get("customFormatScore") or 0, r.get("size"),
+                r.get("ageHours"), json.dumps(r.get("rejections") or []), pack))
+    db.run("DELETE FROM probe_lineup WHERE probe_id=?", (pid,))
+    if lineup is not None:
+        from . import lineup as lineupmod
+        lineupmod.add_failing(client, lineup)        # failures this very search ran into
+        lineupmod.record(pid, client.name, lineup)
+
+def request_rerun(pid):
+    db.run("UPDATE probes SET rerun_requested=?, rerun_error=NULL WHERE id=? AND status IN ('done','error')", (iso(now()), pid))
+
+def next_rerun(slots):
+    if not slots:
+        return None
+    return db.row("SELECT p.id,p.label,g.media_id,g.instance FROM probes p JOIN grabs g ON g.id=p.grab_id "
+                  "WHERE p.rerun_requested IS NOT NULL AND g.instance IN (%s) ORDER BY p.rerun_requested LIMIT 1"
+                  % ",".join("?" * len(slots)), tuple(slots))
+
+def run_rerun(client, p):
+    """"Run check again": search once more and overwrite that check. The old results stay unless the new search works."""
+    from . import lineup as lineupmod
+    def give_up(why):
+        db.run("UPDATE probes SET rerun_requested=NULL, rerun_error=? WHERE id=?", (why[:300], p["id"]))
+    try:
+        lineup = lineupmod.read(client) if hasattr(client, "indexers") else None
+        over = lineup is not None and lineupmod.over_limit(lineup)
+        if over:
+            return give_up(f"{lineupmod.LIMIT_ERROR}: {over[0]} (limit {over[1]} a day)")
+        results = client.releases(p["media_id"])
+    except Exception as e:
+        log.warning("rerun of probe %s failed: %s", p["id"], e)
+        return give_up(str(e))
+    _store_results(client, p["id"], results, lineup)
+    ts = iso(now())
+    db.run("UPDATE probes SET status='done', ran_at=?, rerun_at=?, rerun_requested=NULL, rerun_error=NULL, error=NULL WHERE id=?",
+           (ts, ts, p["id"]))
+    log.info("probe %s (%s) run again, %d candidates", p["id"], p["label"], len(results))
+
 def run_probe(client, p):
+    from . import lineup as lineupmod
+    lineup = lineupmod.read(client) if hasattr(client, "indexers") else None   # the indexer list right now (no indexer API calls)
+    if lineup is not None:
+        over = lineupmod.over_limit(lineup)
+        if over:
+            db.run("UPDATE probes SET status='skipped', error=? WHERE id=?",
+                   (f"{lineupmod.LIMIT_ERROR}: {over[0]} (limit {over[1]} a day)", p["id"]))
+            log.info("probe %s skipped: an indexer reached its daily check limit", p["id"])
+            return
     db.run("UPDATE probes SET status='running', attempts=attempts+1 WHERE id=?", (p["id"],))
     try:
         results = client.releases(p["media_id"])
@@ -178,16 +249,7 @@ def run_probe(client, p):
             db.run("UPDATE probes SET status='scheduled', due_at=?, error=? WHERE id=?",
                    (iso(now() + timedelta(minutes=5)), str(e)[:300], p["id"]))
         return
-    db.run("DELETE FROM candidates WHERE probe_id=?", (p["id"],))
-    aliases = indexers.alias_map()
-    for r in results:
-        pack = 1 if (r.get("fullSeason") or len(r.get("episodeNumbers") or []) > 1) else 0
-        db.run("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,"
-               "rejections,is_pack) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-               (p["id"], r.get("guid"), indexers.canon(r.get("indexer"), aliases), r.get("title"),
-                ((r.get("quality") or {}).get("quality") or {}).get("name"),
-                r.get("qualityWeight") or 0, r.get("customFormatScore") or 0, r.get("size"),
-                r.get("ageHours"), json.dumps(r.get("rejections") or []), pack))
+    _store_results(client, p["id"], results, lineup)
     db.run("UPDATE probes SET status='done', ran_at=?, error=NULL WHERE id=?", (iso(now()), p["id"]))
     log.info("probe %s (%s) stored %d candidates", p["id"], p["label"], len(results))
 

@@ -146,13 +146,16 @@ def build_report(days, source="all", instance="all", collect=None):
             verdict = "No check data"      # never appeared in a final check (removed? returns nothing?)
         elif s["decisive_final"] == 0:
             verdict = "Drop candidate"
+        elif s["decisive_final"] < cfg.MIN_DECISIVE:
+            verdict = "Marginal"           # decisive, but fewer times than the owner asks for a Keep
         else:
             verdict = "Keep"
         out.append({"indexer": ix, **s, "import_rate": (s["imported"] / done * 100) if done else None,
                     "avg_gap": (sum(gaps[ix]) / len(gaps[ix])) if gaps[ix] else None, "verdict": verdict})
     out.sort(key=lambda r: (-r.get("decisive_final", 0), -r.get("top_final", 0), -r.get("grabs", 0)))
     return {"days": days, "source": source, "instance": instance, "n_early": n_early, "n_final": n_final, "early_label": early_label,
-            "single": early_label == final_label, "final_label": final_label, "min_sample": cfg.MIN_SAMPLE, "indexers": out,
+            "single": early_label == final_label, "final_label": final_label, "min_sample": cfg.MIN_SAMPLE,
+            "min_decisive": cfg.MIN_DECISIVE, "indexers": out,
             "n_grabs": len(grabs), "n_checked": n_checked, "first_check": first_check,
             "n_failed_excluded": n_failed_excl, "n_excluded": len(select_grabs(days, source, instance, excluded=True))}
 
@@ -254,11 +257,13 @@ def affected_grabs(days, source, instance, drop):
     rows.sort(key=lambda t: t[0])                      # then worst loss first (stable)
     return [r for _k, _t, r in rows]
 
-def drop_order(checks, names):
+def drop_order(checks, names, kept=()):
     """Backward elimination: repeatedly drop the indexer whose removal (on top of those already dropped) costs least.
-    A good guide, not a proof; the last indexer is never dropped."""
-    removed, remaining, steps, prev = set(), sorted(names, key=str.lower), [], 0
-    while len(remaining) > 1:
+    A good guide, not a proof; the last indexer is never dropped. `kept` are indexers that stay whatever happens (lifetime
+    subscriptions): they are never dropped, but their results still cover the grabs, so every name in `names` may go."""
+    removed, remaining, steps, prev = set(), sorted((n for n in names if n not in set(kept)), key=str.lower), [], 0
+    floor = 0 if set(kept) & {ix for c in checks for ix in c} else 1
+    while len(remaining) > floor:
         best = None
         for x in remaining:
             c = cost_of_dropping(checks, removed | {x})
@@ -272,14 +277,16 @@ def drop_order(checks, names):
         prev = c["affected"]
     return steps
 
-def redundancy(days=90, source="all", instance="all", drop=()):
+def redundancy(days=90, source="all", instance="all", drop=(), kept=()):
+    """kept: indexers that are never dropped (lifetime subscriptions, when pricing is on). They still cover grabs."""
     checks = _final_checks(days, source, instance)
     names = sorted({ix for c in checks for ix in c}, key=str.lower)
+    kept = sorted(set(kept) & set(names), key=str.lower)
     grabbed = {g["indexer"] for g in select_grabs(days, source, instance) if g["indexer"]}
     out = {"days": days, "source": source, "instance": instance, "final_label": cfg.OFFSETS[-1][0], "n": len(checks),
            "min_sample": cfg.MIN_SAMPLE, "indexers": names, "no_data": sorted(grabbed - set(names), key=str.lower),
-           "order": drop_order(checks, names) if checks else [], "custom": None}
-    drop = [d for d in dict.fromkeys(drop) if d in names]
+           "order": drop_order(checks, names, kept) if checks else [], "custom": None, "kept_always": kept}
+    drop = [d for d in dict.fromkeys(drop) if d in names and d not in kept]
     safe = []
     for st in out["order"]:
         if st["affected"]:

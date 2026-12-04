@@ -55,6 +55,7 @@ def apply():
     cfg.SYNC_MINUTES = num("sync_minutes", float, cfg.SYNC_MINUTES)
     cfg.BACKFILL_DAYS = num("backfill_days", int, cfg.BACKFILL_DAYS)
     cfg.MIN_SAMPLE = num("min_sample", int, cfg.MIN_SAMPLE)
+    cfg.MIN_DECISIVE = num("min_decisive", int, cfg.MIN_DECISIVE)
     cfg.IGNORABLE = [s.strip().lower() for s in (get("ignorable_rejections", "") or "").split(",") if s.strip()]
     cfg.WEBHOOK_TOKEN = get("webhook_token", "") or ""
     store.set_tz(get("tz", "UTC"))
@@ -64,7 +65,7 @@ def apply():
 # ---------------------------------------------------------------------------------------------------------------------
 # Editing settings from the browser
 # ---------------------------------------------------------------------------------------------------------------------
-TUNING = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "ignorable_rejections")
+TUNING = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "min_decisive", "ignorable_rejections")
 _DUR = re.compile(r"^(\d+(?:\.\d+)?)([smhd])$")
 
 def _split_offsets(offs):
@@ -142,6 +143,8 @@ def validate(f):
     number("sync_minutes", float, 1, 1440, "The sync interval")
     number("backfill_days", int, 1, 3650, "Backfill days")
     number("min_sample", int, 1, 100000, "The minimum sample")
+    if "min_decisive" in f:            # added in 0.7.0: callers that do not send it leave it as stored
+        number("min_decisive", int, 1, 10000, "Minimum decisive grabs for Keep")
     # ignored rejections
     items = []
     for x in re.split(r"[\n,]", f.get("ignorable_rejections", "")):
