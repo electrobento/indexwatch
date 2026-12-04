@@ -155,7 +155,6 @@ The list on the left switches between sections (Checks, Syncing, Display, Update
 | Final check | `24h` | The second search, and the one the verdicts use. Must be longer than the early check. Only new grabs use new times: a grab keeps the checks it was created with. |
 | Minimum checks | `30` | Final checks needed before verdicts show |
 | Minimum decisive grabs for Keep | `1` | Decisive grabs an indexer needs to be marked Keep. Fewer (but at least one) is **Marginal**; none is still Drop candidate. With 1 there is no Marginal. |
-| Experimental, Check limits | none | Per indexer: the most checks a day it may be searched by. Each check searches every active indexer of its instance. A check that would go over is skipped, and the grab page says so. Searches Radarr/Sonarr make on their own are not counted. |
 | Sync interval | `5` min | How often Radarr/Sonarr history is read |
 | Backfill days | `90` | History read when an instance is first added |
 | Timezone | `UTC` | Times on the pages and in the log (the database always stays UTC) |
@@ -164,13 +163,11 @@ The list on the left switches between sections (Checks, Syncing, Display, Update
 | Address for webhooks | browser address | Used to build the webhook addresses on the Instances page |
 | Webhook token | random | Sent with every webhook; can be regenerated (then update the webhook in each Radarr/Sonarr) |
 | Experimental, Pricing | off | Cost per decisive grab (see below) |
-| Experimental, Check limits | off | Set limits on checks initiated by IndexWatch (see below) |
+| Experimental, Check limits | none | Per indexer: the most checks a day it may be searched by. Each check searches every active indexer of its instance. A check that would go over is skipped, and the grab page says so. Searches Radarr/Sonarr make on their own are not counted. |
 
 *Restore defaults* resets the check times, minimum checks, minimum decisive grabs, sync interval, backfill days and rejections to ignore, and leaves everything else alone.
 
 **Experimental, Pricing.** Off by default, and while it is off nothing about pricing shows anywhere. For each indexer enter the total you paid and how many months it covers (any number: add sale extensions together, so $12 for 12 months plus $8 for 6 more is $20 for 18 months), or tick **Lifetime**, plus an optional end date (YYYY-MM-DD). The Indexers page then has a **Cost per decisive** column: the price spread over the selected window, divided by that indexer's decisive grabs (an end date within 30 days is shown under it). Lifetime indexers get an ∞ next to their name and an ∞ in that column, and the Redundancy page always keeps them: they still cover grabs, but are never offered for dropping. Turning pricing off keeps what you entered, and merging two indexers carries the price to the surviving name. Exports do not include prices.
-
-**Experimental, Check limits.** Every check is one search that Radarr or Sonarr sends to all of its active indexers, so it uses one API call on each of them. If an indexer only allows so many searches a day, set the most checks a day for it (empty means no limit, the default). The page also shows how many each indexer had in the last 24 hours. When a check would take an indexer over its limit, the whole check is skipped and not run later, and the grab page says why. Running a check again counts too. Searches that Radarr and Sonarr make on their own are not counted, so leave some room.
 
 ## Joint redundancy
 
