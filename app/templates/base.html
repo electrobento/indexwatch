@@ -22,7 +22,7 @@ document.documentElement.setAttribute('data-theme',t);})();
 <header class="topbar"><div class="bar">
 <a class="brand" href="/">{{ icon('brand') }}<span>IndexWatch</span></a>
 <nav class="main" aria-label="Main">
-<a href="/" {% if path=='/' %}aria-current="page"{% endif %}>Indexers</a>
+<a href="/indexers" {% if path in ('/', '/indexers') %}aria-current="page"{% endif %}>Indexers</a>
 <a href="/grabs" {% if path.startswith('/grabs') %}aria-current="page"{% endif %}>Grabs</a>
 <a href="/redundancy" {% if path.startswith('/redundancy') %}aria-current="page"{% endif %}>Redundancy</a>
 <a href="/instances" {% if path.startswith('/instances') %}aria-current="page"{% endif %}>Instances</a>

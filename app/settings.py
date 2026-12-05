@@ -59,12 +59,15 @@ def apply():
     cfg.IGNORABLE = [s.strip().lower() for s in (get("ignorable_rejections", "") or "").split(",") if s.strip()]
     cfg.WEBHOOK_TOKEN = get("webhook_token", "") or ""
     store.set_tz(get("tz", "UTC"))
+    store.set_clock(get("time_format", "24h"))
     cfg.UPDATE_CHECK = (get("update_check", "1") or "").strip().lower() not in ("0", "false", "no", "off", "")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Editing settings from the browser
 # ---------------------------------------------------------------------------------------------------------------------
+START_PAGES = {"indexers": "/indexers", "grabs": "/grabs", "redundancy": "/redundancy"}   # Settings, Display: the page "/" opens
+
 TUNING = ("probe_offsets", "sync_minutes", "backfill_days", "min_sample", "min_decisive", "ignorable_rejections")
 _DUR = re.compile(r"^(\d+(?:\.\d+)?)([smhd])$")
 
@@ -85,6 +88,8 @@ def current():
     d.update(_split_offsets(offs))
     d["ignorable_rejections"] = "\n".join(x.strip() for x in d["ignorable_rejections"].split(",") if x.strip())
     d["public_url"] = get("public_url", "")
+    d["time_format"] = "12h" if get("time_format", "24h") == "12h" else "24h"
+    d["start_page"] = get("start_page", "indexers") if get("start_page", "indexers") in START_PAGES else "indexers"
     d["update_check"] = "0" if (d["update_check"] or "").strip().lower() in ("0", "false", "no", "off", "") else "1"
     return d
 
@@ -158,6 +163,17 @@ def validate(f):
     # update notice: a checkbox, so an unticked box arrives as an empty value. Only judged when the form carries it.
     if "update_check" in f:
         out["update_check"] = "1" if str(f.get("update_check") or "").strip().lower() in ("1", "on", "true", "yes") else "0"
+    # time format and start page (Display): only judged when the form carries them
+    if "time_format" in f:
+        if f.get("time_format") in ("12h", "24h"):
+            out["time_format"] = f["time_format"]
+        else:
+            err["time_format"] = "Choose 24-hour or 12-hour."
+    if "start_page" in f:
+        if f.get("start_page") in START_PAGES:
+            out["start_page"] = f["start_page"]
+        else:
+            err["start_page"] = "Choose Indexers, Grabs or Redundancy."
     # timezone
     tz = (f.get("tz") or "").strip().lstrip(":")
     try:

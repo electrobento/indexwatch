@@ -38,14 +38,23 @@ def set_tz(name):
         log.warning("'%s' is not a valid timezone name (use e.g. America/Denver); keeping %s", name, TZ_NAME)
         return False
 
+CLOCK = "24h"      # how the pages show times: "24h" (20:50) or "12h" (8:50 PM). Exports and the log always use 24-hour time.
+
+def set_clock(v):
+    global CLOCK
+    CLOCK = "12h" if v == "12h" else "24h"
+
 def local(ts):
-    """UTC ISO string from the database -> 'YYYY-MM-DD HH:MM' in the configured timezone."""
+    """UTC ISO string from the database -> 'YYYY-MM-DD HH:MM' (or 'YYYY-MM-DD h:MM AM/PM') in the configured timezone."""
     if not ts:
         return ""
     try:
-        return parse(ts).astimezone(TZ).strftime("%Y-%m-%d %H:%M")
+        d = parse(ts).astimezone(TZ)
     except Exception:
         return str(ts)
+    if CLOCK == "12h":
+        return f"{d:%Y-%m-%d} {d.hour % 12 or 12}:{d:%M} {'AM' if d.hour < 12 else 'PM'}"
+    return d.strftime("%Y-%m-%d %H:%M")
 
 def tz_abbrev():
     return now().astimezone(TZ).strftime("%Z") or TZ_NAME
@@ -62,17 +71,26 @@ def upsert_grab(g):
         ex = db.row("SELECT id, grabbed_at FROM grabs WHERE source=? AND instance=? AND download_id=?",
                     (g["source"], g["instance"], g["download_id"]))
     if not ex:
-        ex = db.row("SELECT id, grabbed_at FROM grabs WHERE source=? AND instance=? AND release_title=? "
-                    "AND ABS(strftime('%s',grabbed_at)-strftime('%s',?))<900",
-                    (g["source"], g["instance"], g.get("release_title"), g["grabbed_at"]))
+        # Same release name within 15 minutes, for a record that has no download id (a webhook can arrive without one).
+        # Two grabs that both have download ids are different downloads: after a failed download Sonarr/Radarr often grab
+        # the same release from another indexer, and that retry is a grab of its own.
+        ex = db.row("SELECT id, grabbed_at, download_id FROM grabs WHERE source=? AND instance=? AND release_title=? "
+                    "AND ABS(strftime('%s',grabbed_at)-strftime('%s',?))<900 "
+                    "AND (? IS NULL OR download_id IS NULL OR download_id='') ORDER BY id LIMIT 1",
+                    (g["source"], g["instance"], g.get("release_title"), g["grabbed_at"], g.get("download_id") or None))
+        if ex and g.get("download_id") and not ex["download_id"]:
+            db.run("UPDATE grabs SET download_id=? WHERE id=?", (g["download_id"], ex["id"]))   # so its outcome lands here
     if ex:
+        if g.get("quality_profile"):
+            db.run("UPDATE grabs SET quality_profile=? WHERE id=? AND quality_profile IS NULL AND grabbed_at >= "
+                   "COALESCE((SELECT v FROM kv WHERE k='quality_profile_since'),'')", (g["quality_profile"], ex["id"]))
         return ex["id"], ex["grabbed_at"], False
     g = {**g, "indexer": indexers.canon(g.get("indexer"))}      # a name the owner merged keeps landing under its new name
     cur = db.run("INSERT INTO grabs(source,instance,media_id,media_title,download_id,release_title,indexer,size,quality,"
-                 "cf_score,grabbed_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                 "cf_score,grabbed_at,kind,quality_profile) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                  (g["source"], g["instance"], g["media_id"], g.get("media_title"), g.get("download_id"), g.get("release_title"),
                   g.get("indexer"), g.get("size"), g.get("quality"), g.get("cf_score"), g["grabbed_at"],
-                  g.get("kind", "single")))
+                  g.get("kind", "single"), g.get("quality_profile")))
     return cur.lastrowid, g["grabbed_at"], True
 
 def ensure_probes(grab_id, grabbed_at, kind, created):
@@ -93,7 +111,8 @@ def schedule_probes(grab_id, grabbed_at, kind="single"):
             continue  # too late to mean "label after the grab"
         db.run("INSERT OR IGNORE INTO probes(grab_id,label,due_at) VALUES(?,?,?)", (grab_id, label, iso(due)))
 
-def _grab_from_history(src, inst, r, eps):
+def _grab_from_history(src, inst, r, eps, profiles=None):
+    profiles = profiles or {}
     d = r.get("data") or {}
     base = dict(source=src, instance=inst, download_id=r.get("downloadId"), release_title=r.get("sourceTitle"),
                 indexer=d.get("indexer"), size=int(d["size"]) if str(d.get("size", "")).isdigit() else None,
@@ -103,15 +122,27 @@ def _grab_from_history(src, inst, r, eps):
         m = r.get("movie") or {}
         if not r.get("movieId"):
             return None
-        return {**base, "media_id": r["movieId"], "media_title": f"{m.get('title')} ({m.get('year')})"}
+        return {**base, "media_id": r["movieId"], "media_title": f"{m.get('title')} ({m.get('year')})",
+                "quality_profile": profiles.get(m.get("qualityProfileId"))}
     if not r.get("episodeId"):
         return None
     s, e = r.get("series") or {}, r.get("episode") or {}
+    base["quality_profile"] = profiles.get(s.get("qualityProfileId"))
     n = len(eps.get(r.get("downloadId") or r.get("sourceTitle"), ()))
     if n > 1:
         return {**base, "media_id": r["episodeId"], "kind": "pack",
                 "media_title": f"{s.get('title')} S{(e.get('seasonNumber') or 0):02d} pack ({n} episodes)"}
     return {**base, "media_id": r["episodeId"], "media_title": f"{s.get('title')} {ep_label(e)}"}
+
+def quality_profiles(client):
+    """{profile id: name} for the instance, or {} if it cannot be read (the profile is a nice-to-have)."""
+    if not hasattr(client, "quality_profiles"):
+        return {}
+    try:
+        return {p.get("id"): p.get("name") for p in client.quality_profiles() or [] if isinstance(p, dict) and p.get("name")}
+    except Exception as e:
+        log.info("%s: quality profiles not read (%s)", getattr(client, "name", "?"), type(e).__name__)
+        return {}
 
 def sync_history(client):
     src, inst = client.app, client.name
@@ -136,11 +167,12 @@ def sync_history(client):
     for r in events:
         if (r.get("eventType") or "").lower() == "grabbed":
             eps[r.get("downloadId") or r.get("sourceTitle")].add(r.get("episodeId"))
+    profiles = quality_profiles(client) if events else {}
     n_new = 0
     for r in events:
         et = (r.get("eventType") or "").lower()
         if et == "grabbed":
-            g = _grab_from_history(src, inst, r, eps)
+            g = _grab_from_history(src, inst, r, eps, profiles)
             if g:
                 gid, gat, created = upsert_grab(g)
                 ensure_probes(gid, gat, g["kind"], created)
@@ -196,6 +228,10 @@ def _store_results(client, pid, results, lineup):
     if lineup is not None:
         from . import lineup as lineupmod
         lineupmod.add_failing(client, lineup)        # failures this very search ran into
+        answered = {indexers.canon(r.get("indexer"), aliases) for r in results}
+        for n, st in lineup.items():                 # an indexer that returned results was reachable, whatever the health
+            if st == "failing" and n in answered:    # message says (it can lag, or name a different query that failed)
+                lineup[n] = "active"
         lineupmod.record(pid, client.name, lineup)
 
 def request_rerun(pid):

@@ -93,6 +93,23 @@
   {{ err('tz') }}
   <p class="note">Times on the pages and in the log. Now showing {{ tz_now }}. The database always stores UTC.</p>
   </div>
+  <div class="row">
+  <label for="s-clock">Time format</label>
+  <select id="s-clock" class="mid" name="time_format">
+  <option value="24h" {% if v.time_format != '12h' %}selected{% endif %}>24-hour (20:50)</option>
+  <option value="12h" {% if v.time_format == '12h' %}selected{% endif %}>12-hour (8:50 PM)</option>
+  </select>
+  {{ err('time_format') }}
+  <p class="note">How times show on the pages. Exports and the log always use 24-hour time.</p>
+  </div>
+  <div class="row">
+  <label for="s-start">Start page</label>
+  <select id="s-start" class="mid" name="start_page">
+  {% for k, lbl in (('indexers', 'Indexers'), ('grabs', 'Grabs'), ('redundancy', 'Redundancy')) %}<option value="{{k}}" {% if v.start_page == k %}selected{% endif %}>{{lbl}}</option>{% endfor %}
+  </select>
+  {{ err('start_page') }}
+  <p class="note">The page that opens when you go to IndexWatch's address or click the IndexWatch name at the top.</p>
+  </div>
 </div>
 <div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
 </form></section>

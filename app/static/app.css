@@ -202,6 +202,8 @@ td.name .tag.nc{margin:4px 0 0;font-weight:400}
 
 /* ---------- Indexers ---------- */
 .verdict-col{white-space:nowrap}
+.ix-retire{display:inline;margin-left:8px}
+.sync-all{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 16px}
 .actions-top{display:flex;flex-wrap:wrap;gap:8px}
 
 /* ---------- Redundancy ---------- */
@@ -227,6 +229,12 @@ td.name .tag.nc{margin:4px 0 0;font-weight:400}
 .sum-row .who{display:flex;align-items:center;gap:8px;width:224px;flex:none}
 .sum-row.muted{background:color-mix(in srgb,var(--s-low) 55%,transparent);color:var(--on-s-var)}
 .sum-row a{font-weight:500}
+.sum-row .who{flex-wrap:wrap;width:auto;min-width:224px}
+.sum-rerun{display:inline}
+button.small{min-height:32px;padding:0 10px;font-size:13px;gap:6px}
+.trophy{display:inline-flex;vertical-align:middle;color:var(--warning)}
+.show-more{font-size:14px}
+tr.more[hidden]{display:none}
 .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;color:var(--on-s-var);font-size:13px;line-height:18px;padding-top:4px}
 .meta strong{color:var(--on-s);font-weight:500}
 .meta .oc{display:inline-flex;align-items:center;gap:6px}

@@ -22,6 +22,7 @@
 <p class="note">The Radarr and Sonarr instances IndexWatch watches. Each keeps its own history. Renaming changes only the label; the ID next to the name (like <code>radarr2</code>) is permanent and is what the webhook address uses.</p>
 </div>
 {% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p>{{flash}}</p></div>{% endif %}
+{% if any_sync and not demo %}<form method="post" action="/instances/sync" class="sync-all"><button type="submit">{{ icon('reset','ic18') }}<span>Sync all</span></button><span class="note small">Reads each instance's history and indexer list now instead of at the next scheduled sync. It costs your indexers no API calls.</span></form>{% endif %}
 {% if error and form_for %}<div class="callout bad" role="alert">{{ icon('warn') }}<p>{{error}}</p></div>{% endif %}
 <p class="note small">Webhook addresses below use the address set in <a href="/settings#webhooks">Settings &rarr; Webhooks</a>{% if not base_saved %} (none saved yet, so the address from your browser is used){% endif %}.</p>
 {% for i in instances %}
@@ -33,10 +34,12 @@
 {% if not i.enabled %}<span class="pill">{{ icon('pause','ic15') }}<span>disabled</span></span>
 {% elif i.status and i.status.ok %}<span class="pill keep">{{ icon('ok','ic15') }}<span>last sync {{ i.status.at|local }} {{ tz_abbrev() }}</span></span>
 {% elif i.status %}<span class="pill drop">{{ icon('error','ic15') }}<span>sync failed</span></span>
-{% else %}<span class="pill">{{ icon('clock','ic15') }}<span>not synced yet</span></span>{% endif %}</div>
+{% else %}<span class="pill">{{ icon('clock','ic15') }}<span>not synced yet</span></span>{% endif %}
+{% if i.enabled and i.syncing %}<span class="pill">{{ icon('clock','ic15') }}<span>syncing now</span></span>{% endif %}</div>
 <p class="inst-meta"><span class="mono">{{i.url}}</span> &middot; key <span class="mono">{{i.key_mask}}</span> &middot; <span class="num">{{i.n_grabs}}</span> grab{{ '' if i.n_grabs==1 else 's' }} recorded</p>
 </div>
 <div class="actions">
+{% if i.can_sync and not demo %}<form method="post" action="/instances/sync"><input type="hidden" name="slot" value="{{i.slot}}"><button type="submit">Sync now</button></form>{% endif %}
 <form method="post" action="/instances/{{i.slot}}/test"><button type="submit">Test connection</button></form>
 <form method="post" action="/instances/{{i.slot}}/toggle"><button type="submit">{{ 'Disable' if i.enabled else 'Enable' }}</button></form>
 </div>

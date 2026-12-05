@@ -2,6 +2,24 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-05
+
+### Added
+- **Start page** (Settings, Display). Choose whether IndexWatch opens on Indexers (the default, as before), Grabs or Redundancy. The Indexers page is now also at `/indexers`, and links with filters still open it. ([#20](https://github.com/electrobento/indexwatch/issues/20))
+- **12-hour time** (Settings, Display). Times on the pages can show as 8:50 PM instead of 20:50. The default is 24-hour, as before. Exports and the log always use 24-hour time.
+- **Quality profile on the grab page.** The grab page shows which Radarr/Sonarr quality profile the grab was made under, next to the score. It is recorded from history sync for grabs made from this version on; older grabs show none, because Radarr/Sonarr can only say which profile is set today. ([#22](https://github.com/electrobento/indexwatch/issues/22))
+- **Confirm removal** (Indexers page). An indexer you removed or disabled on purpose no longer has to wait out the 3-day grace period: **Confirm removal** next to its Removed or Disabled badge hides the row at once, settles the checks that were waiting on it, and new checks stop listing it as missing. Checks already flagged incomplete stay flagged. Nothing is deleted: its grabs, check results and history stay, and exports and the Redundancy page are unchanged. **Undo confirm** in the list of hidden indexers puts it back, and if the indexer comes back in Radarr/Sonarr it is tracked again by itself, without flagging the checks it was away from.
+- **Sync now** (Instances page). Each instance has a **Sync now** button and the page has **Sync all**, to read history and the indexer list right away instead of at the next scheduled sync. A sync costs your indexers no API calls.
+- **Run again from the Check summary.** The final check's row in the Check summary at the top of a grab's page has its own Run again button, and both buttons now ask for confirmation first. ([#17](https://github.com/electrobento/indexwatch/issues/17))
+
+### Changed
+- **Grab page results are easier to read.** In each check, the Top-ranked results come first and always show, and a decisive result also gets a trophy next to its Top tag. Below them, the first 5 other results show, with **Show all** for the rest.
+
+### Fixed
+- **A retry from another indexer was lost.** When a download failed and Sonarr/Radarr then grabbed the same release from another indexer within 15 minutes, IndexWatch merged the second grab into the failed one, so the successful grab and its import never showed. Grabs are now matched by name only when one of them has no download id. A retry that the next sync still sees (within its lookback) is picked up after the update.
+- **Indexers that answered were flagged as failing.** An incomplete check could name an indexer as "unavailable because of failures" even though it returned results in that same check, because Radarr/Sonarr's health message can lag behind. An indexer that returned results is no longer counted as failing, and the upgrade clears those marks from earlier checks. ([#18](https://github.com/electrobento/indexwatch/issues/18))
+- The note under a check that was run again now says "Ran again on" instead of "Run again on". ([#19](https://github.com/electrobento/indexwatch/issues/19))
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

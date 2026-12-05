@@ -16,13 +16,13 @@ ago = lambda **kw: store.iso(store.now() - timedelta(**kw))
 
 class Fake:
     app, name = "sonarr", "sonarr"
-    def __init__(self): self.names, self.after, self.broken, self.searched = ["A", "B"], [], False, 0
+    def __init__(self): self.names, self.after, self.broken, self.searched, self.quiet = ["A", "B"], [], False, 0, set()
     def indexers(self): return [{"id": i, "name": n, "enableInteractiveSearch": True} for i, n in enumerate(self.names)]
     def health(self): return self.after if self.searched else []
     def releases(self, media_id):
         if self.broken: raise RuntimeError("network down")
         self.searched += 1
-        return [{"guid": n, "indexer": n, "title": "Rel", "qualityWeight": 1, "customFormatScore": 1, "rejections": []} for n in self.names]
+        return [{"guid": n, "indexer": n, "title": "Rel", "qualityWeight": 1, "customFormatScore": 1, "rejections": []} for n in self.names if n not in self.quiet]
     def close(self): pass
 
 def probe(pid): return db.row("SELECT * FROM probes WHERE id=?", (pid,))
@@ -59,7 +59,12 @@ with TestClient(main.app, follow_redirects=False) as cl:
     # ---- failures the search itself ran into
     c.names = ["A"]; c.after = [{"source": "IndexerStatusCheck", "message": "All indexers are unavailable due to failures"}]
     store.run_probe(c, {"id": final, "label": "24h", "attempts": 0, "media_id": 1})
-    check((lineup.check_flags([final])[final])["flag"] == "incomplete", "a failure reported only after the search flags the check, also when no names are given")
+    check((lineup.check_flags([final])[final])["flag"] is None, "issue #18: an indexer that returned results is not flagged, whatever the health message says")
+    c.searched = 0; c.names, c.quiet = ["A", "B"], {"B"}
+    store.run_probe(c, {"id": final, "label": "24h", "attempts": 0, "media_id": 1})
+    fl = lineup.check_flags([final])[final]
+    check(fl["flag"] == "incomplete" and fl["failing"] == ["B"], "a failure reported only after the search flags the silent indexer, also when no names are given")
+    c.quiet = set()
 
     # ---- run again
     page = cl.get(f"/grabs/{gid}").text
@@ -78,7 +83,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
     p = probe(final)
     check(found(final) == ["A", "B"] and p["rerun_at"] and not p["rerun_error"] and store.next_rerun(["sonarr"]) is None, "a rerun replaces the results")
     check(lineup.check_flags([final])[final]["flag"] is None, "and the incomplete flag goes with the old results")
-    check("Run again on" in cl.get(f"/grabs/{gid}").text, "the page marks it")
+    check("Ran again on" in cl.get(f"/grabs/{gid}").text, "the page marks it")
     check(probe(early)["status"] == "skipped", "the early check is untouched")
     db.run("UPDATE grabs SET outcome='failed' WHERE id=?", (gid,))
     cl.post(f"/grabs/{gid}/recheck")

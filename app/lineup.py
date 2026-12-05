@@ -53,12 +53,13 @@ def read(client):
     indexers.sync_names(client.name, items)
     aliases = indexers.alias_map()
     recent = store.iso(store.now() - timedelta(days=GRACE_DAYS))
+    retired = indexers.confirmed_removals()       # gone on purpose (confirmed on the Indexers page): not missing from this check
     out = {}
     for r in db.rows("SELECT name,state,last_active FROM indexer_status WHERE instance=?", (client.name,)):
         n = indexers.canon(r["name"], aliases)
         if r["state"] == "active":
             st = "active"
-        elif r["last_active"] and r["last_active"] >= recent:
+        elif r["last_active"] and r["last_active"] >= recent and n not in retired:
             st = r["state"]
         else:
             continue
@@ -104,7 +105,8 @@ def _flag_sql():
     return "(l.state='failing' OR l.returned_at IS NOT NULL)"
 
 def _wait_sql():
-    return "(l.state IN ('removed','disabled') AND l.returned_at IS NULL AND p.ran_at>=?)"
+    return ("(l.state IN ('removed','disabled') AND l.returned_at IS NULL AND p.ran_at>=? "
+            "AND l.name NOT IN (SELECT name FROM indexer_retired))")
 
 def check_flags(probe_ids, now=None):
     """{probe id: {"flag": incomplete | waiting | None, "failing": [...], "returned": [...], "missing": [...], "until": iso}}
@@ -114,6 +116,7 @@ def check_flags(probe_ids, now=None):
     now = now or store.now()
     since = store.iso(now - timedelta(days=GRACE_DAYS))
     out = {}
+    retired = indexers.confirmed_removals()
     rows = db.rows("SELECT l.*, p.ran_at FROM probe_lineup l JOIN probes p ON p.id=l.probe_id WHERE l.probe_id IN (%s) ORDER BY l.name COLLATE NOCASE"
                    % ",".join("?" * len(probe_ids)), list(probe_ids))
     for r in rows:
@@ -124,7 +127,7 @@ def check_flags(probe_ids, now=None):
         elif r["state"] in MISSING:
             if r["returned_at"]:
                 d["returned"].append(r["name"])
-            elif r["ran_at"] and r["ran_at"] >= since:
+            elif r["ran_at"] and r["ran_at"] >= since and r["name"] not in retired:
                 d["missing"].append(r["name"])
                 d["until"] = store.iso(store.parse(r["ran_at"]) + timedelta(days=GRACE_DAYS))
     for d in out.values():

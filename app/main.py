@@ -98,7 +98,7 @@ async def lifespan(app):
     worker.start(CLIENTS)
     updates.start()
     yield
-    worker.stop.set()
+    worker.stop.set(); worker.WAKE.set()
     updates.stop.set()
     db.checkpoint()
 
@@ -308,11 +308,14 @@ async def webhook_named(app_name: str, label: str, request: Request, token: str 
 # ---- instances page
 FLASH = {"added": "Added {name}. Its recent history is being read now.", "saved": "Saved {name}.", "enabled": "{name} is enabled.",
          "disabled": "{name} is disabled. Its history is kept and checks due meanwhile wait for it to come back.",
-         "removed": "Removed {name}. Its history stays, under that name."}
+         "removed": "Removed {name}. Its history stays, under that name.",
+         "sync": "Syncing {name} now. Reload the page in a moment to see the result."}
+FLASH_ALL = {"syncall": "Syncing all instances now. Reload the page in a moment to see the results."}
 
 def _inst_page(request, status=200, **extra):
     base = settings.get("public_url") or str(request.base_url).rstrip("/")
-    ctx = {"instances": [{**i, "status": worker.STATUS.get(i["slot"])} for i in instances.all_view()],
+    ctx = {"instances": [{**i, "status": worker.STATUS.get(i["slot"]), "syncing": worker.pending(i["slot"]), "can_sync": i["slot"] in CLIENTS}
+                         for i in instances.all_view()], "any_sync": bool(CLIENTS),
            "token": cfg.WEBHOOK_TOKEN, "base": base, "base_saved": bool(settings.get("public_url")), "error": None, "form": {}, "form_for": None, "test": None,
            "test_for": None, "flash": None, "allow_anyway": False}
     ctx.update(extra)
@@ -324,7 +327,7 @@ def _done(code, slot):
 @app.get("/instances")
 def instances_page(request: Request, done: str = "", slot: str = ""):
     row = db.row("SELECT name FROM instances WHERE slot=?", (slot,)) if slot else None
-    flash = FLASH[done].format(name="\u201c" + row["name"] + "\u201d") if done in FLASH and row else None
+    flash = FLASH[done].format(name="\u201c" + row["name"] + "\u201d") if done in FLASH and row else FLASH_ALL.get(done)
     return _inst_page(request, flash=flash)
 
 async def _save(request, slot=None):
@@ -389,6 +392,17 @@ def instances_toggle(slot: str):
     instances.set_enabled(slot, not r["enabled"])
     reload_clients()
     return _done("disabled" if r["enabled"] else "enabled", slot)
+
+@app.post("/instances/sync")
+async def instances_sync(request: Request):
+    """Sync now: one instance (slot in the form) or all of them. Reads history and the indexer list only."""
+    f = await _form(request)
+    slot = f.get("slot", "")
+    if slot and slot not in CLIENTS:
+        raise HTTPException(404)
+    worker.request_sync(slot or None, wake=True)
+    log.info("sync requested from the Instances page: %s", slot or "all instances")
+    return RedirectResponse(f"/instances?done=sync&slot={urllib.parse.quote(slot)}" if slot else "/instances?done=syncall", status_code=303)
 
 @app.post("/instances/{slot}/remove")
 def instances_remove(slot: str):
@@ -501,12 +515,12 @@ def settings_page(request: Request, done: str = ""):
     return _settings_page(request, flash=SETTINGS_FLASH.get(done))
 
 # Each section of the Settings page is its own form and saves on its own. A post without a section (older callers) saves everything it carries.
-SETTINGS_SECTIONS = {"checks": ("early_check", "final_check", "min_sample", "min_decisive"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz",), "updates": ("update_check",),
+SETTINGS_SECTIONS = {"checks": ("early_check", "final_check", "min_sample", "min_decisive"), "syncing": ("sync_minutes", "backfill_days"), "display": ("tz", "time_format", "start_page"), "updates": ("update_check",),
                      "rejections": ("ignorable_rejections",), "webhooks": ("public_url",)}
 SETTINGS_FIELDS = ("early_check", "final_check", "sync_minutes", "backfill_days", "min_sample", "min_decisive", "ignorable_rejections", "tz", "public_url")
 
 STORED_AS = {"early_check": "probe_offsets", "final_check": "probe_offsets"}
-KEEP_IF_ABSENT = ("min_decisive",)       # newer fields: a post without them (an older page or script) keeps the stored value     # form field -> the setting it is stored in
+KEEP_IF_ABSENT = ("min_decisive", "time_format", "start_page")       # newer fields: a post without them (an older page or script) keeps the stored value     # form field -> the setting it is stored in
 
 @app.post("/settings")
 async def settings_save(request: Request):
@@ -635,7 +649,12 @@ def report_json(days: int = 90, source: str = "all", instance: str = "all"):
     return analysis.build_report(days, source, instance)
 
 @app.get("/")
+@app.get("/indexers")
 def index(request: Request, days: int = 90, source: str = "all", instance: str = "all", merged: str = "", to: str = "", g: int = 0, k: int = 0, show: str = ""):
+    # "/" opens the start page chosen in Settings, Display. A "/" link with filters (?days=..., after a merge) is the Indexers page.
+    start = settings.get("start_page", "indexers")
+    if request.url.path == "/" and not request.query_params and start in settings.START_PAGES and start != "indexers":
+        return RedirectResponse(settings.START_PAGES[start], status_code=302)
     names = store.client_names()
     flash = None
     if merged and to and not cfg.DEMO:         # shown once, after a merge
@@ -645,6 +664,7 @@ def index(request: Request, days: int = 90, source: str = "all", instance: str =
     for i in report["indexers"]:
         i["state"] = (act.get(i["indexer"]) or {}).get("state", "active")
         i["hidden"] = bool((act.get(i["indexer"]) or {}).get("hidden"))
+        i["confirmed"] = bool((act.get(i["indexer"]) or {}).get("confirmed"))
     pricing = prefs.pricing_on()
     if pricing:
         stored = prefs.all_prefs()
@@ -701,7 +721,24 @@ async def hint_dismiss(request: Request):
     f = await _form(request)
     if (f.get("id") or "").isdigit():
         indexers.dismiss_hint(int(f["id"]))
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/indexers", status_code=303)
+
+def _ix_back(u):
+    """Return to the Indexers page view the button was on (only a link of that page, never another site)."""
+    return u if isinstance(u, str) and (u.startswith("/?") or u.startswith("/indexers")) else "/indexers"
+
+@app.post("/indexers/confirm-removal")
+async def confirm_removal(request: Request):
+    """Removed or disabled on purpose: settle its checks now instead of after the grace days. Nothing is deleted."""
+    f = await _form(request)
+    indexers.confirm_removal(f.get("name", ""))
+    return RedirectResponse(_ix_back(f.get("back")), status_code=303)
+
+@app.post("/indexers/undo-removal")
+async def undo_removal(request: Request):
+    f = await _form(request)
+    indexers.undo_removal(f.get("name", ""))
+    return RedirectResponse(_ix_back(f.get("back")), status_code=303)
 
 @app.post("/indexers/alias/forget")
 async def alias_forget(request: Request):
@@ -860,8 +897,11 @@ def grab_recheck(gid: int):
         log.info("grab %d: final check queued to run again", gid)
     return RedirectResponse(f"/grabs/{gid}#check-{urllib.parse.quote(p['label'])}", status_code=303)
 
+SHOW_OTHERS = 5     # grab page: rows shown per check besides the Top ones, before "Show all"
+
 @app.get("/grabs/{gid}")
-def grab(request: Request, gid: int):
+def grab(request: Request, gid: int, show: str = ""):
+    expand = show       # the label of a check to show in full (the "Show all" link, for browsers without script)
     g = db.row("SELECT * FROM grabs WHERE id=?", (gid,))
     if not g:
         raise HTTPException(404)
@@ -886,9 +926,19 @@ def grab(request: Request, gid: int):
         for x in c:
             if x["is_pack"]:
                 x["rejections"] = x["rejections"] + ["(pack / multi-episode: not compared)"]
+            x["is_decisive"] = bool(x["is_top"] and a and a["decisive"])
+        # Top rows first (they always show), then the rest in rank order: only the first few of those, unless asked for all
+        c.sort(key=lambda x: not x["is_top"])
+        rest = 0
+        for x in c:
+            if not x["is_top"]:
+                rest += 1
+                x["more"] = rest > SHOW_OTHERS and expand != p["label"]
+        p["n_more"] = sum(1 for x in c if x.get("more"))
     flags = lineup.check_flags([p["id"] for p in probes if p["status"] == "done"])
     for p in probes:
         p["lineup"] = flags.get(p["id"])
         p["can_rerun"] = _can_rerun(g, p)
     st = (indexers.activity().get(g["indexer"]) or {}).get("state") if not cfg.DEMO and g["indexer"] else None
-    return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes, "ix_state": st if st in ("removed", "disabled") else None})
+    return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes, "ix_state": st if st in ("removed", "disabled") else None,
+                                                     "rerun_confirm": "Search your indexers now and replace this check's results?"})

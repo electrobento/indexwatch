@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS grabs (
   outcome TEXT NOT NULL DEFAULT 'pending',
   outcome_at TEXT,
   kind TEXT NOT NULL DEFAULT 'single',
-  excluded INTEGER NOT NULL DEFAULT 0
+  excluded INTEGER NOT NULL DEFAULT 0,
+  quality_profile TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_grabs_dl ON grabs(source, media_id, download_id);
 CREATE TABLE IF NOT EXISTS probes (
@@ -98,6 +99,10 @@ CREATE TABLE IF NOT EXISTS probe_lineup (
   returned_at TEXT,
   PRIMARY KEY(probe_id, name)
 );
+CREATE TABLE IF NOT EXISTS indexer_retired (
+  name TEXT PRIMARY KEY,
+  confirmed_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_lineup_name ON probe_lineup(instance, name);
 CREATE INDEX IF NOT EXISTS ix_grabs_inst ON grabs(source, instance, download_id);
 CREATE INDEX IF NOT EXISTS ix_grabs_when ON grabs(grabbed_at);
@@ -138,7 +143,7 @@ def _set_aside_old(path):
             os.replace(path + suffix, dest + suffix)
     return dest
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 def _migrate(c):
     """Bring an older database up to date in place. Add a step here for every future schema change."""
@@ -147,14 +152,27 @@ def _migrate(c):
                      ("enabled", "INTEGER NOT NULL DEFAULT 1"), ("removed", "INTEGER NOT NULL DEFAULT 0")):
         if col not in cols:
             c.execute(f"ALTER TABLE instances ADD COLUMN {col} {ddl}")
-    if "excluded" not in {r[1] for r in c.execute("PRAGMA table_info(grabs)")}:
+    gcols = {r[1] for r in c.execute("PRAGMA table_info(grabs)")}
+    if "excluded" not in gcols:
         c.execute("ALTER TABLE grabs ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")      # grabs the owner left out of the statistics
+    if gcols and "quality_profile" not in gcols:
+        c.execute("ALTER TABLE grabs ADD COLUMN quality_profile TEXT")    # 8: the quality profile's name, recorded from history sync
+    # Grabs from before this version keep no profile: the only one Radarr/Sonarr can tell now is today's, which may not be
+    # the one used then. Grabs from here on get it filled in when history sync sees them.
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kv'").fetchone():
+        c.execute("INSERT OR IGNORE INTO kv(k,v) VALUES('quality_profile_since',?)", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),))
     cols = {r[1] for r in c.execute("PRAGMA table_info(probes)")}
     for col in ("rerun_requested", "rerun_at", "rerun_error"):              # "Run check again" on the grab page
         if cols and col not in cols:                       # (SCHEMA has already created the table on a real start)
             c.execute(f"ALTER TABLE probes ADD COLUMN {col} TEXT")
     # 7: indexer_prefs (price, lifetime, daily check limit) and probe_lineup (the indexer list at each check) are new tables,
     # created by SCHEMA above. Nothing existing is changed.
+    # 8: indexer_retired (removals the owner confirmed on the Indexers page) is a new table, created by SCHEMA above.
+    # 8: an indexer that returned results in a check was not failing in it, whatever Radarr/Sonarr's health message said
+    # (0.7.0 flagged it anyway). Clear those marks once; new checks never set them.
+    if {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('probe_lineup','candidates')")} == {"probe_lineup", "candidates"}:
+        c.execute("UPDATE probe_lineup SET state='active' WHERE state='failing' AND EXISTS "
+                  "(SELECT 1 FROM candidates c WHERE c.probe_id=probe_lineup.probe_id AND c.indexer=probe_lineup.name)")
     c.execute("INSERT INTO settings(k,v) VALUES('schema_version',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
               (str(SCHEMA_VERSION),))
     c.commit()

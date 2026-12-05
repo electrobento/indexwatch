@@ -21,14 +21,14 @@ def entry(i, name, on=True): return {"id": i, "name": name, "enableRss": on, "en
 class Fake:
     """A Sonarr with a changeable indexer list and health report. Every search returns one release per active indexer."""
     app, name = "sonarr", "sonarr"
-    def __init__(self): self.list, self.health_msgs, self.searches = [], [], 0
+    def __init__(self): self.list, self.health_msgs, self.searches, self.quiet = [], [], 0, set()
     def indexers(self): return self.list
     def health(self): return self.health_msgs
     def releases(self, media_id):
         self.searches += 1
         return [{"guid": f"{it['name']}{media_id}", "indexer": it["name"], "title": f"Rel.{media_id}", "quality": {"quality": {"name": "WEBDL-1080p"}},
                  "qualityWeight": 20, "customFormatScore": 100, "size": 1, "ageHours": 1.0, "rejections": []}
-                for it in self.list if it.get("enableInteractiveSearch")]
+                for it in self.list if it.get("enableInteractiveSearch") and it["name"] not in self.quiet]
 
 n = [0]
 def new_check():
@@ -105,7 +105,12 @@ with TestClient(main.app, follow_redirects=False) as cl:
 
     # ---- Radarr/Sonarr report an indexer as failing: flagged at once
     c.health_msgs = [{"source": "IndexerStatusCheck", "type": "warning", "message": "Indexers unavailable due to failures: B"}]
+    g6b, p6b = new_check(); store.run_probe(c, p6b)
+    check(flag(p6b) != "incomplete" and db.row("SELECT state FROM probe_lineup WHERE probe_id=? AND name='B'", (p6b["id"],))["state"] == "active",
+          "issue #18: an indexer the health message names but that returned results is not flagged")
+    c.quiet = {"B"}
     g6, p6 = new_check(); store.run_probe(c, p6)
+    c.quiet = set()
     check(flag(p6) == "incomplete" and lineup.check_flags([p6["id"]])[p6["id"]]["failing"] == ["B"], "an indexer in Radarr/Sonarr's backoff flags the check straight away")
     check("reported B as unavailable because of failures" in cl.get(f"/grabs/{g6}").text, "the grab page names it")
     c.health_msgs = []

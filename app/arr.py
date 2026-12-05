@@ -91,6 +91,12 @@ class Arr:
         r.raise_for_status()
         return r.json()
 
+    def quality_profiles(self):
+        """[{id, name, ...}]: to show which profile a grab was made under."""
+        r = self.c.get("/qualityprofile")
+        r.raise_for_status()
+        return r.json()
+
     def health(self):
         """Radarr/Sonarr's health messages. Used only to notice indexers they have put in backoff after failures."""
         r = self.c.get("/health")

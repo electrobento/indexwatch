@@ -158,3 +158,20 @@
     c.addEventListener('change', function () { m.style.visibility = c.checked ? 'hidden' : ''; });
   });
 })();
+
+/* grab page: "Run check again" asks first; "Show all" reveals the rest of a check's results in place */
+(function () {
+  document.addEventListener('submit', function (e) {
+    var f = e.target, msg = f && f.getAttribute && f.getAttribute('data-confirm');
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('[data-show-more]');
+    if (!a) return;
+    var sec = a.closest('section');
+    if (!sec) return;
+    e.preventDefault();
+    [].forEach.call(sec.querySelectorAll('tr.more'), function (r) { r.hidden = false; });
+    a.parentNode.hidden = true;
+  });
+})();

@@ -101,6 +101,7 @@ def merge(old, new):
             c.execute("UPDATE indexer_hint SET dismissed=1 WHERE old_name=?", (old,))
             c.execute("UPDATE OR IGNORE probe_lineup SET name=? WHERE name=?", (new, old))
             c.execute("DELETE FROM probe_lineup WHERE name=?", (old,))                 # both names were in the same check's list
+            c.execute("DELETE FROM indexer_retired WHERE name=?", (old,))              # the old name no longer stands on its own
             prefs.merge_into(c, old, new)                                              # price and daily limit follow the name
             c.commit()
         except Exception:
@@ -147,8 +148,14 @@ def sync_names(slot, items):
         live[n] = live.get(n, False) or it.get("enableInteractiveSearch") is not False
     old = {r["name"]: r for r in db.rows("SELECT name,state,last_active FROM indexer_status WHERE instance=?", (slot,))}
     from . import lineup
+    retired = confirmed_removals()
     for n, active in live.items():
-        if active and n in old and old[n]["state"] != "active":
+        if active and canon(n) in retired:
+            # a confirmed removal that comes back: tracked as active again, and the checks it was away from stay unflagged
+            db.run("DELETE FROM indexer_retired WHERE name=?", (canon(n),))
+            retired.discard(canon(n))
+            log.info("%s: an indexer whose removal was confirmed is back; it is tracked again", slot)
+        elif active and n in old and old[n]["state"] != "active":
             lineup.came_back(slot, n, ts)          # an indexer that was missing is back: checks it missed were incomplete
         last = ts if active else (old.get(n) or {}).get("last_active") or ts
         db.run("INSERT INTO indexer_status(instance,name,state,last_active) VALUES(?,?,?,?) "
@@ -158,6 +165,23 @@ def sync_names(slot, items):
         if n not in live:
             db.run("UPDATE indexer_status SET state='removed' WHERE instance=? AND name=?", (slot, n))
     db.run("INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)", (f"indexer_first:{slot}", ts))
+
+def confirmed_removals():
+    """Names (canonical) whose removal or disabling the owner confirmed as deliberate on the Indexers page."""
+    return {r["name"] for r in db.rows("SELECT name FROM indexer_retired")}
+
+def confirm_removal(name):
+    """The owner says this indexer is gone on purpose: stop waiting the GRACE_DAYS. Only for a name that is removed or
+    disabled now. Nothing is deleted: its grabs, check results and stored lists stay, and only how they are read changes."""
+    n = canon(name)
+    if (activity().get(n) or {}).get("state") not in ("removed", "disabled"):
+        return False
+    db.run("INSERT OR IGNORE INTO indexer_retired(name,confirmed_at) VALUES(?,?)", (n, store.iso(store.now())))
+    log.info("removal of an indexer confirmed by the owner")
+    return True
+
+def undo_removal(name):
+    return db.run("DELETE FROM indexer_retired WHERE name=?", (canon(name),)).rowcount > 0
 
 def open_hints():
     """Hints still worth showing: not dismissed, the old name still has data to merge, and the instance still exists. A hint
@@ -215,10 +239,13 @@ def activity(now=None):
     names = data_names()
     if not any(by.get(n, {}).get("state") == "active" for n in names):
         return {}
+    retired = confirmed_removals()
     out = {}
     for n in names:
         a = by.get(n)
         state = a["state"] if a else "removed"
         since = store.parse(a["last"]) if a and a["last"] else baseline
-        out[n] = {"state": state, "hidden": state != "active" and now - since >= timedelta(days=GRACE_DAYS)}
+        confirmed = state != "active" and n in retired
+        out[n] = {"state": state, "confirmed": confirmed,
+                  "hidden": state != "active" and (confirmed or now - since >= timedelta(days=GRACE_DAYS))}
     return out

@@ -22,7 +22,8 @@
 <span class="tag line">{{g.instance_name}}{% if g.instance_name != g.source %} ({{g.source}}){% endif %}</span>
 <span>Grabbed from <strong>{{g.indexer}}</strong></span>
 <span class="num">{{g.grabbed_at|local}} {{ tz_abbrev() }}</span>
-<span>Score <strong class="num">{{ ('+' ~ g.cf_score) if g.cf_score is not none and g.cf_score > 0 else g.cf_score }}</strong></span>
+{% if g.quality_profile %}<span>Profile <strong>{{ g.quality_profile }}</strong></span>
+{% endif %}<span>Score <strong class="num">{{ ('+' ~ g.cf_score) if g.cf_score is not none and g.cf_score > 0 else g.cf_score }}</strong></span>
 <span class="oc">Outcome: <span class="pill {{ 'keep' if g.outcome=='imported' else ('drop' if g.outcome=='failed' else '') }}">{{ icon(oicon.get(g.outcome,'clock'),'ic15') }}<span>{{ g.outcome|capitalize }}</span></span></span>
 </div>
 {% if g.excluded %}<div class="callout warn" role="status">{{ icon('warn') }}<p><strong>This grab is excluded from statistics.</strong> It is not counted in the Indexers page, the Redundancy page or exports.{% if not demo %} <a href="#exclude">Include it again</a>.{% endif %}</p></div>{% endif %}
@@ -31,7 +32,8 @@
 </div>
 {% if probes %}<section class="card sum" aria-labelledby="sum-h"><h2 id="sum-h">Check summary</h2>
 {% for p in probes %}<div class="sum-row {{ 'muted' if p.status!='done' }}">
-<div class="who"><a href="#check-{{p.label}}">{{p.label}} check</a> {{ status(p) }}</div>
+<div class="who"><a href="#check-{{p.label}}">{{p.label}} check</a> {{ status(p) }}{% if p.rerun_requested %} <span class="tag">{{ icon('clock','ic15') }}<span>queued to run again</span></span>{% elif p.can_rerun %}
+<form method="post" action="/grabs/{{g.id}}/recheck" class="sum-rerun" data-confirm="{{ rerun_confirm }}"><button type="submit" class="small">{{ icon('reset','ic15') }}<span>Run again</span></button></form>{% endif %}</div>
 <p>{{ verdict(p) }}{% if p.lineup and p.lineup.flag %} <span class="note small">{{ flagnote(p) }}</span>{% endif %}{% if p.own_empty %} <span class="note small">Note: {{g.indexer}} returned nothing at this check.</span>{% endif %}</p></div>{% endfor %}
 </section>{% endif %}
 {% for p in probes %}
@@ -39,10 +41,10 @@
 <div class="chk-title"><h2 id="h-{{p.label}}">{{p.label}} check</h2> {{ status(p) }}</div>
 {% if p.own_empty %}<div class="callout warn" role="note">{{ icon('warn') }}<p><strong>{{g.indexer}} supplied this grab but returned nothing at this check.</strong> {% if ix_state %}It is currently {{ 'removed from' if ix_state=='removed' else 'disabled in' }} Radarr/Sonarr, which may be why. {% endif %}It may have removed the release, or it may not have been reachable at the time. The result below still counts.{% if not demo and not g.excluded %} If you think the search failed, you can <a href="#exclude">exclude this grab from statistics</a>.{% endif %}</p></div>{% endif %}
 {% if p.lineup and p.lineup.flag %}<div class="callout {{ 'warn' if p.lineup.flag == 'incomplete' }}" role="note">{{ icon('warn' if p.lineup.flag == 'incomplete' else 'info') }}<p>{{ flagnote(p) }}{% if p.lineup.flag == 'incomplete' and not demo and not g.excluded %} If it matters, you can <a href="#exclude">exclude this grab from statistics</a>.{% endif %}</p></div>{% endif %}
-{% if p.rerun_at %}<p class="note small">Run again on {{ p.rerun_at|local }} {{ tz_abbrev() }}. These results replaced the earlier ones, and show what was on offer at that later time.</p>{% endif %}
+{% if p.rerun_at %}<p class="note small">Ran again on {{ p.rerun_at|local }} {{ tz_abbrev() }}. These results replaced the earlier ones, and show what was on offer at that later time.</p>{% endif %}
 {% if p.rerun_error %}<div class="callout warn" role="note">{{ icon('warn') }}<p>Running this check again did not work: {{ p.rerun_error }}. The earlier results are unchanged.</p></div>{% endif %}
 {% if p.rerun_requested %}<div class="callout" role="status">{{ icon('clock') }}<p>This check is queued to run again. Reload the page in a moment.</p></div>
-{% elif p.can_rerun %}<form method="post" action="/grabs/{{g.id}}/recheck"><button type="submit">{{ icon('reset','ic18') }}<span>Run check again</span></button></form>
+{% elif p.can_rerun %}<form method="post" action="/grabs/{{g.id}}/recheck" data-confirm="{{ rerun_confirm }}"><button type="submit">{{ icon('reset','ic18') }}<span>Run check again</span></button></form>
 <p class="note small">Use this if the check looks wrong, for example most indexers failed. It searches your indexers now and replaces these results. What is on offer now can differ from what was on offer at the original time.</p>{% endif %}
 {% if p.status=='error' %}<p class="note">{{p.error}}</p>
 {% elif not p.cands %}<p class="note">{{ 'No results returned.' if p.status=='done' else 'Not run yet (due ' ~ (p.due_at|local) ~ ' ' ~ tz_abbrev() ~ ').' }}</p>
@@ -50,11 +52,12 @@
 <p class="note">{{ verdict(p) }}</p>
 <div class="scroll"><table class="cards">
 <thead><tr><th class="l" style="width:18%">Indexer</th><th class="l">Release</th><th class="l" style="width:14%">Quality</th><th style="width:8%">Score</th><th class="l" style="width:22%">Rejections</th></tr></thead>
-<tbody>{% for c in p.cands %}<tr class="{{ 'dim' if not c.eligible }} {{ 'is-top' if c.is_top }}">
-<td class="name {{ 'top' if c.is_top }}">{{c.indexer}}{% if c.is_top %} <span class="tag pri">Top</span>{% elif c.why %}<br><span class="tag line wrapok nc">Not counted: {{c.why}}</span>{% endif %}</td>
+<tbody>{% for c in p.cands %}<tr class="{{ 'dim' if not c.eligible }} {{ 'is-top' if c.is_top }} {{ 'more' if c.more }}"{% if c.more %} hidden{% endif %}>
+<td class="name {{ 'top' if c.is_top }}">{{c.indexer}}{% if c.is_top %} <span class="tag pri">Top</span>{% if c.is_decisive %} <span class="trophy" title="Decisive" aria-label="Decisive">{{ icon('trophy','ic15') }}</span>{% endif %}{% elif c.why %}<br><span class="tag line wrapok nc">Not counted: {{c.why}}</span>{% endif %}</td>
 <td class="wrap"><span class="lbl">Release</span>{{c.title}}</td><td class="l"><span class="lbl">Quality</span>{{c.quality}}</td><td><span class="lbl">Score</span>{{ ('+' ~ c.cf_score) if c.cf_score is not none and c.cf_score > 0 else c.cf_score }}</td>
 <td class="wrap plain l"><span class="lbl">Rejections</span>{{ c.rejections|join('; ') or 'none' }}</td></tr>{% endfor %}</tbody>
-</table></div>{% endif %}
+</table></div>
+{% if p.n_more %}<p class="show-more"><a href="?show={{ p.label|urlencode }}#check-{{p.label}}" data-show-more>Show all {{ p.cands|length }} results ({{ p.n_more }} more)</a></p>{% endif %}{% endif %}
 </section>{% endfor %}
 {% if not demo %}<section class="chk-sec" id="exclude" aria-labelledby="h-exclude">
 <div class="chk-title"><h2 id="h-exclude">Statistics</h2></div>
