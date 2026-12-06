@@ -117,10 +117,11 @@ def check_flags(probe_ids, now=None):
     since = store.iso(now - timedelta(days=GRACE_DAYS))
     out = {}
     retired = indexers.confirmed_removals()
-    rows = db.rows("SELECT l.*, p.ran_at FROM probe_lineup l JOIN probes p ON p.id=l.probe_id WHERE l.probe_id IN (%s) ORDER BY l.name COLLATE NOCASE"
+    rows = db.rows("SELECT l.*, p.ran_at, p.flag_reviewed FROM probe_lineup l JOIN probes p ON p.id=l.probe_id WHERE l.probe_id IN (%s) ORDER BY l.name COLLATE NOCASE"
                    % ",".join("?" * len(probe_ids)), list(probe_ids))
     for r in rows:
-        d = out.setdefault(r["probe_id"], {"flag": None, "failing": [], "returned": [], "missing": [], "until": None, "n": 0})
+        d = out.setdefault(r["probe_id"], {"flag": None, "failing": [], "returned": [], "missing": [], "until": None, "n": 0,
+                                           "reviewed": r["flag_reviewed"]})
         d["n"] += r["state"] in ("active", "failing")
         if r["state"] == "failing":
             d["failing"].append(r["name"])
@@ -132,20 +133,26 @@ def check_flags(probe_ids, now=None):
                 d["until"] = store.iso(store.parse(r["ran_at"]) + timedelta(days=GRACE_DAYS))
     for d in out.values():
         d["flag"] = "incomplete" if (d["failing"] or d["returned"]) else ("waiting" if d["missing"] else None)
+        if d["flag"] != "incomplete":
+            d["reviewed"] = None          # only an incomplete check can be marked as reviewed
     return out
 
 def grab_ids(kind, now=None):
-    """Grabs with an incomplete check (kind "incomplete") or with a check still waiting to settle (kind "waiting")."""
+    """Grabs with an incomplete check not yet reviewed (kind "incomplete"), with an incomplete check the owner marked as
+    reviewed and no unreviewed one (kind "reviewed"), or with a check still waiting to settle (kind "waiting")."""
     now = now or store.now()
     since = store.iso(now - timedelta(days=GRACE_DAYS))
-    inc = "SELECT DISTINCT p.grab_id FROM probe_lineup l JOIN probes p ON p.id=l.probe_id WHERE p.status='done' AND " + _flag_sql()
+    flagged = "SELECT DISTINCT p.grab_id FROM probe_lineup l JOIN probes p ON p.id=l.probe_id WHERE p.status='done' AND " + _flag_sql()
+    inc = flagged + " AND p.flag_reviewed IS NULL"
     if kind == "incomplete":
         return [r["grab_id"] for r in db.rows(inc)]
+    if kind == "reviewed":
+        return [r["grab_id"] for r in db.rows(flagged + " AND p.flag_reviewed IS NOT NULL AND p.grab_id NOT IN (" + inc + ")")]
     return [r["grab_id"] for r in db.rows("SELECT DISTINCT p.grab_id FROM probe_lineup l JOIN probes p ON p.id=l.probe_id WHERE p.status='done' AND "
                                           + _wait_sql() + " AND p.grab_id NOT IN (" + inc + ")", (since,))]
 
 def exclude_flagged():
-    """Exclude every grab with an incomplete check. Returns how many were newly excluded."""
+    """Exclude every grab with an incomplete check that was not marked as reviewed. Returns how many were newly excluded."""
     ids = grab_ids("incomplete")
     if not ids:
         return 0

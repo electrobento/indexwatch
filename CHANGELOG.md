@@ -2,6 +2,21 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] - 2026-12-06
+
+### Added
+- **Custom formats on the grab page.** A grab's page shows the Radarr/Sonarr custom formats the grabbed release matched, next to its score, and each result in a check shows the formats it matched. They are shown on the grab page only: not in the Grabs list, and not in exports. Recorded for grabs and checks from this version on; older ones show none.
+
+- **Mark an incomplete check as reviewed.** On the grab page, an incomplete check has a **Mark as reviewed** button for when you have looked at it and it is fine as it is. It keeps counting, as before. In the Grabs list its chip turns grey ("incomplete, reviewed"), the **Flagged incomplete** filter no longer lists it (the new **Incomplete, reviewed** option does), and **Exclude flagged checks** leaves it alone. **Undo reviewed** flags it again, and running the check again clears the mark. ([#24](https://github.com/electrobento/indexwatch/issues/24))
+- **Run again for the early check.** Like the final check, the early check can now be run again from the Check summary, but only within 15 minutes of its time. After that a new search would show who caught up, not who was fast, so the button goes away.
+
+### Changed
+- **The Indexers and Redundancy pages remember your filters.** The Apps, Client and Window you picked last stay picked as you move around, and the two pages share them. They are remembered per browser. Until you pick something, the window is 90 days as before.
+- **Two Drop candidates in the demo**, and they sometimes offer a release no other indexer has, so dropping both together on the Redundancy page shows a real loss.
+- **The demo no longer shows "returned nothing" notes.** When another indexer wins at the final check, it now does so with a better release, and the indexer that won the early check still offers its own.
+- **README screenshots** are one per row at full width, each with its caption in a box. The new grab page screenshot shows an early win by one indexer and a better release from another at the final check. The phone screenshot is gone.
+- **CONTRIBUTING:** integrations with other apps on your own network are welcome; anything that needs the internet needs a very good reason.
+
 ## [0.8.1] - 2026-12-06
 
 ### Changed

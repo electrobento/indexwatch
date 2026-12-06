@@ -239,6 +239,9 @@ tr.more[hidden]{display:none}
 .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;color:var(--on-s-var);font-size:13px;line-height:18px;padding-top:4px}
 .meta strong{color:var(--on-s);font-weight:500}
 .meta .oc{display:inline-flex;align-items:center;gap:6px}
+.cf-list{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+td .cf-list{display:flex;margin-top:4px}
+.tag.cf{font-family:"Commissioner",system-ui,sans-serif;background:transparent;border:1px solid var(--line);color:var(--on-s);font-weight:400;white-space:normal}
 .relname{font-family:"Spline Sans Mono",ui-monospace,monospace;font-size:13px;line-height:20px;color:var(--on-s-var);overflow-wrap:anywhere}
 .chk-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .chk-sec{display:flex;flex-direction:column;gap:8px;scroll-margin-top:16px}

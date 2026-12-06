@@ -63,6 +63,14 @@ def ep_label(e):
     e = e or {}
     return f"S{(e.get('seasonNumber') or 0):02d}E{(e.get('episodeNumber') or 0):02d}"
 
+def cf_names(formats):
+    """The custom format names Radarr/Sonarr matched, as stored (a JSON list), or None when the record carries none at all.
+    They send either objects with a name (history, search results) or plain names (some webhooks)."""
+    if not isinstance(formats, list):
+        return None
+    names = [(f.get("name") if isinstance(f, dict) else f) for f in formats]
+    return json.dumps([str(n) for n in names if n not in (None, "")][:50])
+
 def upsert_grab(g):
     """Returns (grab_id, grabbed_at_iso, created). Webhook and history sync both land here.
     A grab is identified by its download id (a season pack = many history rows, one download id)."""
@@ -81,16 +89,18 @@ def upsert_grab(g):
         if ex and g.get("download_id") and not ex["download_id"]:
             db.run("UPDATE grabs SET download_id=? WHERE id=?", (g["download_id"], ex["id"]))   # so its outcome lands here
     if ex:
+        if g.get("cf_names") is not None:        # a webhook grab gets them when history sync sees it, if the webhook had none
+            db.run("UPDATE grabs SET cf_names=? WHERE id=? AND cf_names IS NULL", (g["cf_names"], ex["id"]))
         if g.get("quality_profile"):
             db.run("UPDATE grabs SET quality_profile=? WHERE id=? AND quality_profile IS NULL AND grabbed_at >= "
                    "COALESCE((SELECT v FROM kv WHERE k='quality_profile_since'),'')", (g["quality_profile"], ex["id"]))
         return ex["id"], ex["grabbed_at"], False
     g = {**g, "indexer": indexers.canon(g.get("indexer"))}      # a name the owner merged keeps landing under its new name
     cur = db.run("INSERT INTO grabs(source,instance,media_id,media_title,download_id,release_title,indexer,size,quality,"
-                 "cf_score,grabbed_at,kind,quality_profile) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 "cf_score,grabbed_at,kind,quality_profile,cf_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                  (g["source"], g["instance"], g["media_id"], g.get("media_title"), g.get("download_id"), g.get("release_title"),
                   g.get("indexer"), g.get("size"), g.get("quality"), g.get("cf_score"), g["grabbed_at"],
-                  g.get("kind", "single"), g.get("quality_profile")))
+                  g.get("kind", "single"), g.get("quality_profile"), g.get("cf_names")))
     return cur.lastrowid, g["grabbed_at"], True
 
 def ensure_probes(grab_id, grabbed_at, kind, created):
@@ -117,7 +127,8 @@ def _grab_from_history(src, inst, r, eps, profiles=None):
     base = dict(source=src, instance=inst, download_id=r.get("downloadId"), release_title=r.get("sourceTitle"),
                 indexer=d.get("indexer"), size=int(d["size"]) if str(d.get("size", "")).isdigit() else None,
                 quality=((r.get("quality") or {}).get("quality") or {}).get("name"),
-                cf_score=r.get("customFormatScore"), grabbed_at=iso(parse(r["date"])), kind="single")
+                cf_score=r.get("customFormatScore"), cf_names=cf_names(r.get("customFormats")),
+                grabbed_at=iso(parse(r["date"])), kind="single")
     if src == "radarr":
         m = r.get("movie") or {}
         if not r.get("movieId"):
@@ -254,11 +265,11 @@ def _store_results(client, pid, results, lineup):
     for r in results:
         pack = 1 if (r.get("fullSeason") or len(r.get("episodeNumbers") or []) > 1) else 0
         db.run("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,"
-               "rejections,is_pack) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               "rejections,is_pack,cf_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                (pid, r.get("guid"), indexers.canon(r.get("indexer"), aliases), r.get("title"),
                 ((r.get("quality") or {}).get("quality") or {}).get("name"),
                 r.get("qualityWeight") or 0, r.get("customFormatScore") or 0, r.get("size"),
-                r.get("ageHours"), json.dumps(r.get("rejections") or []), pack))
+                r.get("ageHours"), json.dumps(r.get("rejections") or []), pack, cf_names(r.get("customFormats"))))
     db.run("DELETE FROM probe_lineup WHERE probe_id=?", (pid,))
     if lineup is not None:
         from . import lineup as lineupmod
@@ -295,7 +306,8 @@ def run_rerun(client, p):
         return give_up(str(e))
     _store_results(client, p["id"], results, lineup)
     ts = iso(now())
-    db.run("UPDATE probes SET status='done', ran_at=?, rerun_at=?, rerun_requested=NULL, rerun_error=NULL, error=NULL WHERE id=?",
+    db.run("UPDATE probes SET status='done', ran_at=?, rerun_at=?, rerun_requested=NULL, rerun_error=NULL, error=NULL, "
+           "flag_reviewed=NULL WHERE id=?",         # new results: a review of the old ones no longer applies
            (ts, ts, p["id"]))
     log.info("probe %s (%s) run again, %d candidates", p["id"], p["label"], len(results))
 

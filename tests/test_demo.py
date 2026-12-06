@@ -59,6 +59,17 @@ check(db.row("SELECT count(*) n FROM probes WHERE status='scheduled' AND due_at<
       "no check is 'scheduled' in the past")
 check(not any(r["indexer"] and r["indexer"].lower().startswith("indexer ") for r in db.rows("SELECT DISTINCT indexer FROM grabs")),
       "indexer names are invented and not generic")
+from app import analysis
+rep = analysis.build_report(90, "all", "all")
+drops = sorted(r["indexer"] for r in rep["indexers"] if r["verdict"] == "Drop candidate")
+check(len(drops) == 2, f"0.8.2: the sample data has two Drop candidates ({', '.join(drops)})")
+red = analysis.redundancy(drop=drops, kept=[], days=90, source="all", instance="all")["custom"]
+check(red["affected"] > 0, "0.8.2: dropping both Drop candidates together loses some grabs (joint redundancy)")
+empty = db.row("SELECT count(*) n FROM probes p JOIN grabs g ON g.id=p.grab_id WHERE p.status='done' AND g.kind='single' "
+               "AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.probe_id=p.id AND c.indexer=g.indexer)")["n"]
+check(empty == 0, "0.8.2: in the sample data the indexer that supplied a grab never returns nothing (no 'returned nothing' notes)")
+flips = db.rows("SELECT p.id FROM probes p JOIN candidates c ON c.probe_id=p.id WHERE p.label='24h' AND c.quality='Remux-2160p'")
+check(len(flips) > 0, "0.8.2: some grabs are won by another indexer at the final check, with a better release")
 db._conn.close()
 
 # ---------- outside connections are impossible (defence in depth)
@@ -106,7 +117,7 @@ try:
              ("/settings/update-check", {}), ("/wizard/webhooks", {}), ("/wizard/timezone", {"tz": "UTC"}),
              ("/indexers/merge", {"old": "a", "to": "b", "confirm": "1"}), ("/indexers/hint/dismiss", {"id": "1"}), ("/indexers/alias/forget", {"old": "a"}),
              ("/settings/pricing", {"pricing_on": "1", "name_0": "Harborline", "paid_0": "10", "months_0": "12"}),
-             ("/settings/limits", {"name_0": "Harborline", "limit_0": "1"}), ("/grabs/exclude-flagged", {}), ("/grabs/1/recheck", {}),
+             ("/settings/limits", {"name_0": "Harborline", "limit_0": "1"}), ("/grabs/exclude-flagged", {}), ("/grabs/1/recheck", {}), ("/grabs/1/recheck", {"label": "5m"}), ("/grabs/1/review", {"label": "24h", "reviewed": "1"}),
              ("/indexers/confirm-removal", {"name": "Harborline"}), ("/indexers/undo-removal", {"name": "Harborline"}), ("/instances/sync", {})]
     check("Sync all" not in c.get("/instances").text and "Sync now" not in c.get("/instances").text and "Confirm removal" not in c.get("/?show=inactive").text,
           "demo: no Sync or Confirm removal buttons")

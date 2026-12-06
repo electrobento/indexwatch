@@ -83,7 +83,7 @@ c.commit(); c.close()
 r5 = run({"DATA_DIR": d, "RADARR_API_KEY": "rk", "RADARR_NAME": "New label"}, snap + """
 """)
 r5b = run({"DATA_DIR": d}, "import json, sqlite3, os\nfrom app import db\ndb.init()\nprint(json.dumps({'grabs': db.row('select count(*) n from grabs')['n'], 'inst': db.rows('select slot,name,url<>\"\" has_url from instances')}))")
-check(r5["inst"][0]["name"] == "New label" and r5["ver"] == "8" and r5b["grabs"] == 1 and r5b["inst"] == [{"slot": "radarr", "name": "New label", "has_url": 1}],
+check(r5["inst"][0]["name"] == "New label" and r5["ver"] == "9" and r5b["grabs"] == 1 and r5b["inst"] == [{"slot": "radarr", "name": "New label", "has_url": 1}],
       "old database upgraded in place: history kept, instance gains url/key from the environment")
 
 # ---------------------------------------------------------------- HTTP flow (real app, real middleware)

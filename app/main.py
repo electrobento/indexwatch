@@ -218,7 +218,9 @@ def _grab_from_webhook(src, inst, p):
     rel = p.get("release") or {}
     common = dict(source=src, instance=inst, download_id=p.get("downloadId"), release_title=rel.get("releaseTitle"),
                   indexer=rel.get("indexer"), size=rel.get("size"), quality=rel.get("quality"),
-                  cf_score=rel.get("customFormatScore"), grabbed_at=store.iso(store.now()))
+                  cf_score=rel.get("customFormatScore"), grabbed_at=store.iso(store.now()),
+                  cf_names=store.cf_names(rel.get("customFormats") if isinstance(rel.get("customFormats"), list)
+                                          else (p.get("customFormatInfo") or {}).get("customFormats")))
     if src == "radarr":
         m = p.get("movie") or {}
         if not m.get("id"):
@@ -601,6 +603,32 @@ def _filters(days, source, instance):
     return dict(days=max(1, min(days, 3650)), source=source if source in ("radarr", "sonarr") else "all",
                 instance=instance)
 
+# The Indexers and Redundancy pages share their window, app and instance filters, remembered per browser in a cookie:
+# what you picked last stays picked as you move around. Values in the address always win (and become the remembered ones).
+VIEW_COOKIE = "iw_view"
+WINDOWS = (7, 30, 90, 180, 365)       # the choices in the window menus
+
+def _view(request, days, source, instance):
+    """(filters, changed): the filters to use, and whether the address set any of them (so the cookie gets updated)."""
+    saved = {}
+    try:
+        d, s, i = request.cookies.get(VIEW_COOKIE, "").split("|", 2)
+        saved = {"days": int(d), "source": s, "instance": urllib.parse.unquote(i)}
+    except ValueError:
+        pass
+    if saved.get("days") not in WINDOWS:
+        saved.pop("days", None)
+    changed = days is not None or source is not None or instance is not None
+    f = _filters(days if days is not None else saved.get("days", 90), source if source is not None else saved.get("source", "all"),
+                 (instance if instance is not None else saved.get("instance", "all"))[:200] or "all")
+    return f, changed
+
+def _remember_view(request, response, f):
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    value = f"{f['days']}|{f['source']}|{urllib.parse.quote(f['instance'], safe='')}"
+    response.set_cookie(VIEW_COOKIE, value, max_age=365 * 86400, httponly=True, samesite="lax", secure=secure)
+    return response
+
 @app.get("/export")
 def export_page(request: Request, days: int = 90, source: str = "all", instance: str = "all", names: str = ""):
     clients = store.client_names()
@@ -620,9 +648,9 @@ def export_file(name: str, days: int = 90, source: str = "all", instance: str = 
                     headers={"Content-Disposition": f'attachment; filename="indexwatch-{stamp}-{name}"'})
 
 @app.get("/redundancy")
-def redundancy_page(request: Request, days: int = 90, source: str = "all", instance: str = "all",
+def redundancy_page(request: Request, days: int | None = None, source: str | None = None, instance: str | None = None,
                     drop: list[str] = Query(default=[]), page: int = 1):
-    f = _filters(days, source, instance)
+    f, changed = _view(request, days, source, instance)
     r = analysis.redundancy(drop=drop, kept=prefs.lifetime_names(), **f)
     per, rows, pages = 25, [], 1
     if r["custom"]:
@@ -633,8 +661,9 @@ def redundancy_page(request: Request, days: int = 90, source: str = "all", insta
     def purl(n):
         q = [("days", f["days"]), ("source", f["source"]), ("instance", f["instance"])] + [("drop", d) for d in drop] + [("page", n)]
         return "/redundancy?" + urllib.parse.urlencode(q) + "#affected"
-    return T.TemplateResponse(request, "redundancy.html", {**f, "names": store.client_names(), "r": r, "page": page, "pages": pages,
+    resp = T.TemplateResponse(request, "redundancy.html", {**f, "names": store.client_names(), "r": r, "page": page, "pages": pages,
                                                            "rows": rows, "per": per, "purl": purl})
+    return _remember_view(request, resp, f) if changed else resp
 
 @app.get("/api/redundancy.json")
 def redundancy_json(days: int = 90, source: str = "all", instance: str = "all", drop: list[str] = Query(default=[])):
@@ -650,11 +679,14 @@ def report_json(days: int = 90, source: str = "all", instance: str = "all"):
 
 @app.get("/")
 @app.get("/indexers")
-def index(request: Request, days: int = 90, source: str = "all", instance: str = "all", merged: str = "", to: str = "", g: int = 0, k: int = 0, show: str = ""):
+def index(request: Request, days: int | None = None, source: str | None = None, instance: str | None = None, merged: str = "", to: str = "",
+          g: int = 0, k: int = 0, show: str = ""):
     # "/" opens the start page chosen in Settings, Display. A "/" link with filters (?days=..., after a merge) is the Indexers page.
     start = settings.get("start_page", "indexers")
     if request.url.path == "/" and not request.query_params and start in settings.START_PAGES and start != "indexers":
         return RedirectResponse(settings.START_PAGES[start], status_code=302)
+    f, changed = _view(request, days, source, instance)
+    days, source, instance = f["days"], f["source"], f["instance"]
     names = store.client_names()
     flash = None
     if merged and to and not cfg.DEMO:         # shown once, after a merge
@@ -677,12 +709,13 @@ def index(request: Request, days: int = 90, source: str = "all", instance: str =
     rows = report["indexers"] if show_all else [i for i in report["indexers"] if not i["hidden"]]
     base = {"days": days, "source": source, "instance": instance}
     link = lambda extra: "/?" + urllib.parse.urlencode({**base, **extra})
-    return T.TemplateResponse(request, "index.html", {"r": report, "rows": rows, "n_hidden": n_hidden, "show_all": show_all,
+    resp = T.TemplateResponse(request, "index.html", {"r": report, "rows": rows, "n_hidden": n_hidden, "show_all": show_all,
                                                       "show_url": link({"show": "inactive"}), "hide_url": link({}), "days": days,
                                                       "source": source, "instance": instance, "names": names,
                                                       "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS),
                                                       "hints": [] if cfg.DEMO else indexers.open_hints(), "flash": flash,
                                                       "pricing": pricing, "money": prefs.money, "currency": prefs.currency()})
+    return _remember_view(request, resp, f) if changed else resp
 
 # ---- merging indexers (the owner decides; nothing merges on its own)
 # Step 1 picks the two names; step 2 shows what will move and asks for the confirmation. A link with both names filled in
@@ -750,7 +783,7 @@ GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "
               "score": "g.cf_score", "outcome": "g.outcome"}
 GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored", "removed")
 GRAB_COUNTED = {"": "All grabs", "counted": "Counted in statistics", "excluded": "Excluded from statistics"}
-GRAB_FLAGS = {"": "Any", "incomplete": "Flagged incomplete", "waiting": "Waiting to settle"}
+GRAB_FLAGS = {"": "Any", "incomplete": "Flagged incomplete", "reviewed": "Incomplete, reviewed", "waiting": "Waiting to settle"}
 GRAB_PAGE_SIZES = (50, 100, 250)
 
 def _local_day_utc(day, plus=0):
@@ -768,7 +801,7 @@ def grabs(request: Request):
     outcome = qp.get("outcome", "all") if qp.get("outcome") in GRAB_OUTCOMES else "all"
     indexer, inst = (qp.get("indexer") or "")[:200], (qp.get("instance") or "")[:100]
     counted = qp.get("counted", "") if qp.get("counted") in ("counted", "excluded") else ""
-    flag = qp.get("checks", "") if qp.get("checks") in ("incomplete", "waiting") else ""
+    flag = qp.get("checks", "") if qp.get("checks") in ("incomplete", "reviewed", "waiting") else ""
     d_from = qp.get("from", "") if _local_day_utc(qp.get("from", "")) else ""
     d_to = qp.get("to", "") if _local_day_utc(qp.get("to", "")) else ""
     sort = qp.get("sort") if qp.get("sort") in GRAB_SORTS else "when"
@@ -830,6 +863,7 @@ def grabs(request: Request):
         for ps in by_grab.values():
             for p in ps:
                 p["flag"] = (flags.get(p["id"]) or {}).get("flag")
+                p["reviewed"] = bool((flags.get(p["id"]) or {}).get("reviewed"))
     for g in rows:
         g["instance_name"] = names.get(g["instance"], g["instance"])
         g["probes"] = by_grab.get(g["id"], [])
@@ -872,6 +906,20 @@ def grabs_exclude_flagged():
     log.info("excluded %d grab(s) with an incomplete check", n)
     return RedirectResponse("/grabs?checks=incomplete&excluded_flagged=1", status_code=303)
 
+@app.post("/grabs/{gid}/review")
+async def grab_review(request: Request, gid: int):
+    """Issue #24: mark an incomplete check as reviewed (or undo it). It still counts either way; nothing is deleted."""
+    f = await _form(request)
+    p = db.row("SELECT * FROM probes WHERE grab_id=? AND label=?", (gid, f.get("label", "")))
+    if not p:
+        raise HTTPException(404)
+    if f.get("reviewed") == "1":
+        if (lineup.check_flags([p["id"]]).get(p["id"]) or {}).get("flag") == "incomplete":
+            db.run("UPDATE probes SET flag_reviewed=? WHERE id=?", (store.iso(store.now()), p["id"]))
+    else:
+        db.run("UPDATE probes SET flag_reviewed=NULL WHERE id=?", (p["id"],))
+    return RedirectResponse(f"/grabs/{gid}#check-{urllib.parse.quote(p['label'])}", status_code=303)
+
 @app.post("/grabs/{gid}/exclude")
 async def grab_exclude(request: Request, gid: int):
     """Leave one grab out of every statistic (or put it back). Nothing is deleted."""
@@ -881,23 +929,42 @@ async def grab_exclude(request: Request, gid: int):
     db.run("UPDATE grabs SET excluded=? WHERE id=?", (1 if f.get("excluded") == "1" else 0, gid))
     return RedirectResponse(f"/grabs/{gid}#exclude", status_code=303)
 
+def _rerun_until(p):
+    """The early check can only be run again shortly after its time (the same grace as a late early check): later, a search
+    shows who caught up, which is the final check's job. None for the final check (no limit)."""
+    if len(cfg.OFFSETS) > 1 and p["label"] == cfg.OFFSETS[0][0]:
+        return store.parse(p["due_at"]) + timedelta(minutes=cfg.PROBE_GRACE_MIN)
+    return None
+
 def _can_rerun(g, p):
-    """Only the final check (the one verdicts use) can be run again: a later search cannot say what an early one missed."""
-    return bool(p["label"] == cfg.OFFSETS[-1][0] and p["status"] in ("done", "error") and g["outcome"] != "failed"
-                and g["instance"] in CLIENTS and not cfg.DEMO)
+    """The final check can be run again at any time; the early check only until _rerun_until."""
+    if p["label"] not in (cfg.OFFSETS[0][0], cfg.OFFSETS[-1][0]):
+        return False
+    until = _rerun_until(p)
+    return bool(p["status"] in ("done", "error") and g["outcome"] != "failed" and g["instance"] in CLIENTS and not cfg.DEMO
+                and (until is None or store.now() <= until))
 
 @app.post("/grabs/{gid}/recheck")
-def grab_recheck(gid: int):
+async def grab_recheck(request: Request, gid: int):
+    f = await _form(request)
+    label = f.get("label") or cfg.OFFSETS[-1][0]          # older pages post no label: the final check
     g = db.row("SELECT * FROM grabs WHERE id=?", (gid,))
-    p = db.row("SELECT * FROM probes WHERE grab_id=? AND label=?", (gid, cfg.OFFSETS[-1][0])) if g else None
+    p = db.row("SELECT * FROM probes WHERE grab_id=? AND label=?", (gid, label)) if g else None
     if not p:
         raise HTTPException(404)
     if _can_rerun(g, p):
         store.request_rerun(p["id"])
-        log.info("grab %d: final check queued to run again", gid)
+        log.info("grab %d: %s check queued to run again", gid, p["label"])
     return RedirectResponse(f"/grabs/{gid}#check-{urllib.parse.quote(p['label'])}", status_code=303)
 
 SHOW_OTHERS = 5     # grab page: rows shown per check besides the Top ones, before "Show all"
+
+def _formats(stored):
+    try:
+        v = json.loads(stored) if stored else []
+    except ValueError:
+        return []
+    return [str(n) for n in v] if isinstance(v, list) else []
 
 @app.get("/grabs/{gid}")
 def grab(request: Request, gid: int, show: str = ""):
@@ -906,6 +973,7 @@ def grab(request: Request, gid: int, show: str = ""):
     if not g:
         raise HTTPException(404)
     g["instance_name"] = store.instance_names().get(g["instance"], g["instance"])
+    g["formats"] = _formats(g.get("cf_names"))
     probes = db.rows("SELECT * FROM probes WHERE grab_id=? ORDER BY due_at", (gid,))
     # the grab's own indexer is "known" if it has returned results in any check (guards against a name that is spelled differently)
     known = bool(g["indexer"]) and bool(db.row("SELECT 1 FROM candidates WHERE indexer=? LIMIT 1", (g["indexer"],)))
@@ -916,6 +984,7 @@ def grab(request: Request, gid: int, show: str = ""):
         c.sort(key=lambda x: (analysis.tier_of(x, base), x["cf_score"] or 0), reverse=True)
         for x in c:
             x["rejections"] = json.loads(x["rejections"] or "[]")
+            x["formats"] = _formats(x.get("cf_names"))
             x["eligible"] = not x["is_pack"] and analysis.eligible(x["rejections"], cfg.IGNORABLE)
             x["why"] = analysis.excluded_reason(x["rejections"], x["is_pack"], cfg.IGNORABLE)
         a = analysis.analyze(c)
@@ -939,6 +1008,8 @@ def grab(request: Request, gid: int, show: str = ""):
     for p in probes:
         p["lineup"] = flags.get(p["id"])
         p["can_rerun"] = _can_rerun(g, p)
+        until = _rerun_until(p)
+        p["rerun_until"] = store.iso(until) if until else None
     st = (indexers.activity().get(g["indexer"]) or {}).get("state") if not cfg.DEMO and g["indexer"] else None
     return T.TemplateResponse(request, "grab.html", {"g": g, "probes": probes, "ix_state": st if st in ("removed", "disabled") else None,
                                                      "rerun_confirm": "Search your indexers now and replace this check's results?"})

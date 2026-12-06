@@ -90,10 +90,11 @@ def seed():
                     outcome = "pending"
                 app = "radarr" if slot.startswith("radarr") else "sonarr"
                 add_grab.n += 1
+                fmts = (["Preferred group"] if cf >= 25 else []) + (["Atmos"] if cf >= 35 else [])
                 cur = c.execute("INSERT INTO grabs(source,instance,media_id,media_title,download_id,release_title,indexer,size,quality,cf_score,"
-                                "grabbed_at,outcome,outcome_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                "grabbed_at,outcome,outcome_at,kind,cf_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 (app, slot, mid or add_grab.n, title, f"DEMO{add_grab.n}", relname, ix, size, q, cf, _ts(t), outcome,
-                                 _ts(done_at) if outcome != "pending" else None, kind))
+                                 _ts(done_at) if outcome != "pending" else None, kind, json.dumps(fmts)))
                 return cur.lastrowid, t
             add_grab.n = 0
 
@@ -104,20 +105,28 @@ def seed():
                 if status != "done":
                     return
                 for k in cands or []:
-                    c.execute("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,rejections,is_pack) "
-                              "VALUES(?,?,?,?,?,?,?,?,?,?,0)",
+                    c.execute("INSERT INTO candidates(probe_id,guid,indexer,title,quality,quality_weight,cf_score,size,age_hours,rejections,is_pack,cf_names) "
+                              "VALUES(?,?,?,?,?,?,?,?,?,?,0,?)",
                               (cur.lastrowid, f"{k['ix']}-{k['title']}", k["ix"], k["title"], k["q"], k["qw"], k["cf"], k["size"],
-                               round(rnd.uniform(1, 400), 1), json.dumps(k.get("rej", []))))
+                               round(rnd.uniform(1, 400), 1), json.dumps(k.get("rej", [])), json.dumps(k.get("fmt", []))))
 
-            def cands_for(base, winner, tie=None, rejected=False, size=18 * GB):
-                out = [dict(ix=winner, title=base + ".2160p.WEB-DL.DDP5.1.Atmos.H265-NORTH", q="WEBDL-2160p", qw=20, cf=35, size=size)]
+            def cands_for(base, winner, tie=None, rejected=False, size=18 * GB, beaten=None):
+                web = dict(title=base + ".2160p.WEB-DL.DDP5.1.Atmos.H265-NORTH", q="WEBDL-2160p", qw=20, cf=35, size=size,
+                           fmt=["Preferred group", "Atmos"])
+                if beaten:
+                    # a later check where another indexer found something better: the earlier winner still offers its release
+                    out = [dict(ix=winner, title=base + ".2160p.BluRay.REMUX.TrueHD.Atmos-VAULT", q="Remux-2160p", qw=21, cf=40, size=size * 2,
+                                fmt=["Remux", "Atmos"]),
+                           dict(web, ix=beaten)]
+                else:
+                    out = [dict(web, ix=winner)]
                 if tie:
-                    out.append(dict(ix=tie, title=base + ".2160p.WEB-DL.DDP5.1.Atmos.H265-NORTH", q="WEBDL-2160p", qw=20, cf=35, size=size))
-                for ix in rnd.sample([i for i in INDEXERS if i not in (winner, tie)], 2):
+                    out.append(dict(web, ix=tie))
+                for ix in rnd.sample([i for i in INDEXERS if i not in (winner, tie, beaten)], 2):
                     out.append(dict(ix=ix, title=base + ".1080p.WEB-DL.DDP5.1.H264-TIDE", q="WEBDL-1080p", qw=15, cf=0, size=size // 3))
                 if rejected:
                     out.append(dict(ix=INDEXERS[3], title=base + ".720p.HDTV.x264-DRIFT", q="HDTV-720p", qw=10, cf=-15, size=size // 8,
-                                    rej=["Release in queue already", "Quality cutoff not met"]))
+                                    rej=["Release in queue already", "Quality cutoff not met"], fmt=["Unwanted group"]))
                 return out
 
             # who tends to win: the first indexers carry most grabs, the last ones rarely matter
@@ -140,10 +149,18 @@ def seed():
                 if ix == INDEXERS[5]:
                     # the last indexer only ever offers what another one offers as well: the story of a "Drop candidate"
                     win, tie = INDEXERS[0], INDEXERS[5]
-                elif tie == ix or tie == INDEXERS[5]:
+                elif ix == INDEXERS[4]:
+                    # a second Drop candidate. Sometimes only these two have the release, so dropping both together loses it
+                    # (what the Redundancy page is for)
+                    win, tie = (INDEXERS[5], INDEXERS[4]) if rnd.random() < .5 else (INDEXERS[1], INDEXERS[4])
+                elif tie == ix or tie in (INDEXERS[4], INDEXERS[5]):
                     tie = None
                 add_probe(gid, "5m", t + timedelta(minutes=5), cands_for(base, win, tie, size=size))
-                add_probe(gid, "24h", t + timedelta(hours=24), cands_for(base, win if rnd.random() < .8 else INDEXERS[1], tie, size=size))
+                if rnd.random() < .8 or win == INDEXERS[1]:
+                    add_probe(gid, "24h", t + timedelta(hours=24), cands_for(base, win, tie, size=size))
+                else:
+                    # fast, not unique: by the final check another indexer has something better
+                    add_probe(gid, "24h", t + timedelta(hours=24), cands_for(base, INDEXERS[1], None if tie == INDEXERS[1] else tie, size=size, beaten=win))
 
             # a few rows that show what the Grabs pages can look like
             LONG = "Archive Series 08 (2024) S04E12 Extended Director Cut 2160p Remux Dual Audio Multi Subs Complete Season Edition Special"

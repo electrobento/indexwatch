@@ -22,17 +22,25 @@ It defers to Radarr/Sonarr entirely. IndexWatch applies no size, quality or lang
 
 ## Screenshots
 
-| | |
-|---|---|
-| ![Joint redundancy: tick indexers to drop and see what would be lost](docs/screenshots/redundancy.png) | ![Grabs: search, filter and sort every grab](docs/screenshots/grabs.png) |
-| **Joint redundancy.** What you would lose by dropping indexers together. | **Grabs.** Search, filter, sort and page through the whole history. |
-| ![First-start setup guide](docs/screenshots/setup-guide.png) | ![Settings in dark mode](docs/screenshots/settings-dark.png) |
-| **Setup guide.** Walks you through the first start. | **Settings, dark mode.** Follows your system theme. |
+| ![Joint redundancy: tick indexers to drop and see what would be lost](docs/screenshots/redundancy.png) |
+|---|
+| **Joint redundancy.** What you would lose by dropping indexers together. |
 
-![A grab's page: the check summary, then every indexer's best release at each check, with the decisive one marked](docs/screenshots/grab.png)
-**Grab page.** What each indexer offered at each check, and which one was decisive.
+| ![Grabs: search, filter and sort every grab](docs/screenshots/grabs.png) |
+|---|
+| **Grabs.** Search, filter, sort and page through the whole history. |
 
-<p align="center"><img src="docs/screenshots/phone.png" alt="The Indexers page on a phone" width="320"></p>
+| ![A grab's page: the check summary, then every indexer's best release at each check, with the decisive one marked](docs/screenshots/grab.png) |
+|---|
+| **Grab page.** What each indexer offered at each check, and which one was decisive. |
+
+| ![First-start setup guide](docs/screenshots/setup-guide.png) |
+|---|
+| **Setup guide.** Walks you through the first start. |
+
+| ![Settings in dark mode](docs/screenshots/settings-dark.png) |
+|---|
+| **Settings, dark mode.** Follows your system theme. |
 
 ## How the checks work
 

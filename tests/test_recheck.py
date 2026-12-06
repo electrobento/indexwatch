@@ -68,7 +68,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
 
     # ---- run again
     page = cl.get(f"/grabs/{gid}").text
-    check(page.count('aria-label="Run the 24h check again"') == 1 and "check again" not in page.replace('aria-label="Run the 24h check again"', ''), "one button: on the final check only")
+    check(page.count('aria-label="Run the 24h check again"') == 1 and "check again" not in page.replace('aria-label="Run the 24h check again"', ''), "one button: on the final check only (the early check is long past its window)")
     c.names, c.after = ["A", "B"], []
     c.broken = True
     r = cl.post(f"/grabs/{gid}/recheck")
@@ -85,6 +85,24 @@ with TestClient(main.app, follow_redirects=False) as cl:
     check(lineup.check_flags([final])[final]["flag"] is None, "and the incomplete flag goes with the old results")
     check("Ran again on" in cl.get(f"/grabs/{gid}").text, "the page marks it")
     check(probe(early)["status"] == "skipped", "the early check is untouched")
+    # ---- 0.8.2: the early check can be run again, but only within 15 minutes of its time
+    FORM = {"content-type": "application/x-www-form-urlencoded"}
+    db.run("UPDATE probes SET status='done', error=NULL, due_at=? WHERE id=?", (ago(minutes=10), early))
+    page = cl.get(f"/grabs/{gid}").text
+    check('aria-label="Run the 5m check again"' in page and "Possible until" in page and 'name="label" value="5m"' in page,
+          "0.8.2: an early check 10 minutes after its time has its own Run again button, which says until when")
+    cl.post(f"/grabs/{gid}/recheck", content="label=5m", headers=FORM)
+    check(probe(early)["rerun_requested"] and not probe(final)["rerun_requested"], "0.8.2: it queues the early check, not the final one")
+    store.run_rerun(c, store.next_rerun(["sonarr"]))
+    check(probe(early)["rerun_at"] and found(early) == ["A", "B"], "0.8.2: the early check's results are replaced")
+    db.run("UPDATE probes SET due_at=?, rerun_at=NULL WHERE id=?", (ago(minutes=16), early))
+    page = cl.get(f"/grabs/{gid}").text
+    check('aria-label="Run the 5m check again"' not in page and 'aria-label="Run the 24h check again"' in page,
+          "0.8.2: 16 minutes after its time the early check's button is gone; the final check keeps its button")
+    cl.post(f"/grabs/{gid}/recheck", content="label=5m", headers=FORM)
+    check(not probe(early)["rerun_requested"], "0.8.2: a late request for the early check is ignored")
+    cl.post(f"/grabs/{gid}/recheck", content="label=nonsense", headers=FORM)
+    check(not probe(final)["rerun_requested"], "0.8.2: an unknown check label does nothing")
     db.run("UPDATE grabs SET outcome='failed' WHERE id=?", (gid,))
     cl.post(f"/grabs/{gid}/recheck")
     check(not probe(final)["rerun_requested"] and '/recheck"' not in cl.get(f"/grabs/{gid}").text, "no rerun for a failed download")
