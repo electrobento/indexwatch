@@ -1,4 +1,4 @@
-"""Per-indexer preferences the owner types in: what the subscription cost (Settings, Experimental, Pricing) and a daily
+"""Per-indexer preferences the owner types in: what the subscription cost (Settings, Pricing) and a daily
 check limit (Settings, Experimental, Check limits). Stored by indexer name, like everything else, and carried over when two names are
 merged. Turning pricing off hides it everywhere but keeps what was entered."""
 import re

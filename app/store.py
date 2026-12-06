@@ -186,6 +186,41 @@ def sync_history(client):
     reconcile_probes()
     log.info("%s/%s history sync: %d events scanned, %d new grabs", src, inst, len(events), n_new)
 
+REMOVED_AFTER = timedelta(hours=1)   # a grab this old that is not in the queue and has no outcome was removed by hand
+
+def sync_queue(client):
+    """Radarr/Sonarr write nothing to their history when a download is removed from the queue without blocklisting it,
+    so such a grab would stay "pending" forever. After the history sync, read the queue: a pending grab older than an hour
+    whose download is no longer in it becomes "removed". If its download shows up in the queue again it goes back to
+    pending, and an import or failure that history reports later always wins (the history sync sets the outcome by
+    download id). Only a complete read of the queue is used; on any error nothing changes. Returns (removed, put back)."""
+    src, inst = client.app, client.name
+    ids, page = set(), 1
+    while True:
+        data = client.queue(page)
+        recs = data.get("records")
+        if not isinstance(recs, list):
+            raise ValueError("queue answer has no records")
+        ids.update(str(r.get("downloadId")).upper() for r in recs if r.get("downloadId"))
+        total = data.get("totalRecords") or 0
+        if not recs or page * (data.get("pageSize") or 200) >= total:
+            break
+        page += 1
+    cutoff = iso(now() - REMOVED_AFTER)
+    removed = back = 0
+    for g in db.rows("SELECT id, download_id, outcome FROM grabs WHERE source=? AND instance=? AND outcome IN ('pending','removed') "
+                     "AND download_id IS NOT NULL AND download_id<>'' AND grabbed_at<?", (src, inst, cutoff)):
+        queued = str(g["download_id"]).upper() in ids
+        if g["outcome"] == "pending" and not queued:
+            db.run("UPDATE grabs SET outcome='removed', outcome_at=? WHERE id=? AND outcome='pending'", (iso(now()), g["id"]))
+            removed += 1
+        elif g["outcome"] == "removed" and queued:
+            db.run("UPDATE grabs SET outcome='pending', outcome_at=NULL WHERE id=? AND outcome='removed'", (g["id"],))
+            back += 1
+    if removed or back:
+        log.info("%s/%s queue: %d grabs removed from the queue, %d back in it", src, inst, removed, back)
+    return removed, back
+
 def reconcile_probes():
     """A grab whose download failed earns no credit in any check-based number (its retry, a new grab, stands for the
     episode), so searching for it again only spends the indexers' API calls: its checks that have not run yet are skipped.

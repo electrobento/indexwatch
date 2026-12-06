@@ -64,7 +64,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
     check(db.row("SELECT count(*) n FROM grabs")["n"] == 3 and db.row("SELECT count(*) n FROM candidates WHERE indexer='Gone'")["n"] == 1
           and db.row("SELECT count(*) n FROM probe_lineup WHERE name='Gone'")["n"] >= 2, "nothing is deleted: grabs, check results and stored lists stay")
     page = cl.get("/indexers").text
-    check("Confirm removal</button>" not in page and "2 indexers removed or disabled" in page, "the rows are hidden; the note counts them")
+    check("Confirm removal</button>" not in page and "2 indexers that are removed or disabled" in page, "the rows are hidden; the note counts them")
     page = cl.get("/?show=inactive").text
     check(page.count("Undo confirm</button>") == 2, "the hidden list offers Undo")
     check(not indexers.confirm_removal("A") and "A" not in indexers.confirmed_removals(), "an active indexer cannot be confirmed as removed")

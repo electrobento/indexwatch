@@ -65,6 +65,10 @@ def sync_one(c):
         store.sync_history(c)
         STATUS[c.name] = {"ok": True, "at": store.iso(store.now()), "error": ""}
         try:
+            store.sync_queue(c)            # grabs removed from the queue by hand: "removed" instead of pending forever
+        except Exception as e:
+            log.warning("%s/%s queue not read: %s", c.app, c.name, _short(e))
+        try:
             store.sync_indexers(c)         # only feeds the rename hints: a failure here must not mark the sync as failed
         except Exception as e:
             log.warning("%s/%s indexer list not read: %s", c.app, c.name, _short(e))

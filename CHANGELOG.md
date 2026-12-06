@@ -2,6 +2,19 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-06
+
+### Changed
+- **Pricing has its own Settings tab.** It is no longer experimental: Settings, **Pricing**. It works as before and is still off until you turn it on. Experimental now holds only Check limits.
+- **One Run again button on the grab page.** The final check's Run again button in the Check summary is now an icon (hover it for what it does), so the rows of the summary line up again. The second button under the check itself is gone.
+- The trophy on a decisive result is smaller, to match the Top tag next to it.
+- The demo banner says that some features are hidden in the demo.
+- The note about hidden indexers on the Indexers page is clearer: "1 indexer that is removed or disabled in Radarr/Sonarr is hidden from this table. Its grab counts are still included in the column headings."
+- **Shorter README.** The front page now covers what IndexWatch does, what you need and how to install it. The details moved to the `docs` folder: `guide.md`, `settings.md` and `security-and-backups.md`.
+
+### Fixed
+- **A download removed from the queue stayed Pending forever.** Radarr/Sonarr record nothing in their history when you remove a download from the queue without blocklisting it. IndexWatch now also reads the queue at each sync: a grab more than an hour old whose download has left the queue, with no other outcome, shows as **Removed** (also a filter on the Grabs page and an outcome in the export). Its checks still count. If the download comes back to the queue it is Pending again, and an import or failure reported later wins. ([#23](https://github.com/electrobento/indexwatch/issues/23))
+
 ## [0.8.0] - 2026-12-05
 
 ### Added

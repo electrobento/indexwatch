@@ -91,6 +91,15 @@ class Arr:
         r.raise_for_status()
         return r.json()
 
+    def queue(self, page, page_size=200):
+        """The download queue (what Radarr/Sonarr are still tracking). Used to notice a grab whose download was removed
+        from the queue by hand: Radarr/Sonarr write no history event for that unless it is blocklisted."""
+        params = {"page": page, "pageSize": page_size}
+        params["includeUnknownMovieItems" if self.app == "radarr" else "includeUnknownSeriesItems"] = "true"
+        r = self.c.get("/queue", params=params)
+        r.raise_for_status()
+        return r.json()
+
     def quality_profiles(self):
         """[{id, name, ...}]: to show which profile a grab was made under."""
         r = self.c.get("/qualityprofile")

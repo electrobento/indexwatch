@@ -78,7 +78,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
 
     # ---- the page
     page = cl.get("/").text
-    check("3 indexers removed or disabled in Radarr/Sonarr are hidden." in page and "Their grabs still count in the totals above" in page and 'href="/?days=90&amp;source=all&amp;instance=all&amp;show=inactive">Show them</a>' in page,
+    check("3 indexers that are removed or disabled in Radarr/Sonarr are hidden from this table." in page and "Their grab counts are still included in the column headings." in page and 'href="/?days=90&amp;source=all&amp;instance=all&amp;show=inactive">Show them</a>' in page,
           "the Indexers page hides them and says so, with a link to show them")
     check('class="name sep">Gone' not in page and 'class="name sep">Off' not in page and 'class="name sep">Old' not in page and 'class="name sep">Alive' in page, "hidden rows are not in the table")
     check(analysis.build_report(90, "all", "all")["n_grabs"] == 4 and "<b>4</b> grabs" in page, "totals still count all their grabs")

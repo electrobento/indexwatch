@@ -49,7 +49,7 @@ code,.mono{font-family:"Spline Sans Mono",ui-monospace,SFMono-Regular,Menlo,mono
 strong,b{font-weight:600}
 :focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:4px}
 .ic{width:1em;height:1em;flex:none;vertical-align:-.14em;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.ic18{font-size:18px}.ic16{font-size:16px}.ic15{font-size:15px}.ic20{font-size:20px}
+.ic18{font-size:18px}.ic16{font-size:16px}.ic15{font-size:15px}.ic12{font-size:12px}.ic20{font-size:20px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .hide{display:none!important}
 
@@ -232,7 +232,8 @@ td.name .tag.nc{margin:4px 0 0;font-weight:400}
 .sum-row .who{flex-wrap:wrap;width:auto;min-width:224px}
 .sum-rerun{display:inline}
 button.small{min-height:32px;padding:0 10px;font-size:13px;gap:6px}
-.trophy{display:inline-flex;vertical-align:middle;color:var(--warning)}
+button.small.iconbtn{min-width:32px;width:32px}
+.trophy{display:inline-flex;vertical-align:-1px;color:var(--warning)}
 .show-more{font-size:14px}
 tr.more[hidden]{display:none}
 .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;color:var(--on-s-var);font-size:13px;line-height:18px;padding-top:4px}
@@ -454,7 +455,7 @@ button.linkish{min-height:0;padding:0 4px;border:0;background:none;color:var(--p
 button.linkish:hover{background:none;opacity:.8}
 .check-pair{display:flex;flex-wrap:wrap;gap:16px}
 .check-pair .row{flex:1 1 220px;min-width:0}
-/* lifetime subscription mark next to an indexer name (Settings, Experimental, Pricing) */
+/* lifetime subscription mark next to an indexer name (Settings, Pricing) */
 td .lifetime{display:inline-flex;vertical-align:-3px}
 td.name .lifetime{display:inline-flex;vertical-align:-2px;margin-left:4px;color:var(--on-s-var)}
 table.ixform input.num{width:7em}

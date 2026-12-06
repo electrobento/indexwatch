@@ -36,6 +36,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
     rels = re.findall(r'<span class="lbl">Release</span>([^<]+)', t)
     check(rels and rels[0] == "Rel.Best", f"the Top row comes first: {rels[:2]}")
     check(t.count('<span class="trophy"') == 1 and "Rel.Best" in t.split('<span class="trophy"')[1][:600], "the decisive row has the trophy")
+    check('<svg class="ic ic-trophy ic12"' in t, "0.8.1: the trophy is drawn at the size of the Top text")
     check(len(re.findall(r'<tr class="[^"]*more[^"]*" hidden>', t)) == 3, "8 other rows: 5 shown, 3 hidden")
     check("Show all 9 results (3 more)" in t and 'href="?show=24h#check-24h"' in t, "a Show all link, which works without script")
     t2 = cl.get(f"/grabs/{gid}?show=24h").text
@@ -46,12 +47,14 @@ with TestClient(main.app, follow_redirects=False) as cl:
 
     # ---- issue #17: Run again in the summary, with a confirmation
     summary = t.split('id="sum-h"')[1].split("</section>")[0]
-    check('action="/grabs/%d/recheck"' % gid in summary and "Run again</span>" in summary, "the Check summary has a Run again button")
-    check(t.count("data-confirm=") == 2, "both Run again buttons ask for confirmation")
-    check(t.count("Run check again</span>") == 1, "the button in the check section is still there")
+    check('action="/grabs/%d/recheck"' % gid in summary and 'aria-label="Run the 24h check again"' in summary, "the Check summary has a Run again button")
+    btn = summary.split('aria-label="Run the 24h check again"')[1].split("</button>")[0]
+    check("<span>" not in btn and 'title="Run again' in summary, "0.8.1: it is an icon only, with a tooltip")
+    check(t.count("data-confirm=") == 1 and t.count('action="/grabs/%d/recheck"' % gid) == 1, "it asks for confirmation, and it is the only Run again button on the page")
+    check("Run check again" not in t, "0.8.1: the button in the check section is gone")
     db.run("UPDATE probes SET rerun_requested=? WHERE id=?", (now, pid))
     summary = cl.get(f"/grabs/{gid}").text.split('id="sum-h"')[1].split("</section>")[0]
-    check("queued to run again" in summary and "Run again</span>" not in summary, "a queued rerun shows in the summary instead of the button")
+    check("queued to run again" in summary and "check again" not in summary, "a queued rerun shows in the summary instead of the button")
     db.run("UPDATE probes SET rerun_requested=NULL WHERE id=?", (pid,))
 
     # ---- 12/24-hour time

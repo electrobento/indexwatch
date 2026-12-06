@@ -558,17 +558,17 @@ async def settings_defaults(request: Request):
 
 @app.post("/settings/pricing")
 async def settings_pricing(request: Request):
-    """Settings, Experimental, Pricing: the on/off switch and what each indexer cost. Turning it off keeps the prices."""
+    """Settings, Pricing: the on/off switch and what each indexer cost. Turning it off keeps the prices."""
     f = await _form(request)
     clean, errors = prefs.parse_prices(f)
     if errors:
-        return _settings_page(request, 400, errors=errors, start="experimental", ix_form=f)
+        return _settings_page(request, 400, errors=errors, start="pricing", ix_form=f)
     settings.put("pricing_on", "1" if f.get("pricing_on") in ("1", "on") else "0")
     settings.put("currency", (f.get("currency") or "").strip() or "$")
     for r in clean:
         prefs.save_price(r["name"], r["paid"], r["months"], r["lifetime"], r["ends"])
     log.info("pricing settings saved")
-    return RedirectResponse("/settings?done=saved#" + ("all" if f.get("view") == "all" else "experimental"), status_code=303)
+    return RedirectResponse("/settings?done=saved#" + ("all" if f.get("view") == "all" else "pricing"), status_code=303)
 
 @app.post("/settings/limits")
 async def settings_limits(request: Request):
@@ -748,7 +748,7 @@ async def alias_forget(request: Request):
 
 GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "indexer": "g.indexer COLLATE NOCASE",
               "score": "g.cf_score", "outcome": "g.outcome"}
-GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored")
+GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored", "removed")
 GRAB_COUNTED = {"": "All grabs", "counted": "Counted in statistics", "excluded": "Excluded from statistics"}
 GRAB_FLAGS = {"": "Any", "incomplete": "Flagged incomplete", "waiting": "Waiting to settle"}
 GRAB_PAGE_SIZES = (50, 100, 250)

@@ -13,7 +13,7 @@
 {%- if l.failing %} Radarr/Sonarr reported {{ l.failing|join(', ') }} as unavailable because of failures at the time.{% endif %}
  It still counts unless you exclude it.{% elif l and l.flag == 'waiting' %}{{ l.missing|join(', ') }} {{ 'was' if l.missing|length == 1 else 'were' }} missing or switched off at this check. If {{ 'it comes' if l.missing|length == 1 else 'one comes' }} back by {{ l.until|local }} {{ tz_abbrev() }}, this check will be flagged incomplete.{% endif %}{% endmacro %}
 {% macro status(p) %}<span class="tag {{ 'warn' if p.status=='error' }}">{{ icon({'done':'check','error':'warn','skipped':'minus'}.get(p.status,'clock'),'ic15') }}<span>{{p.status}}</span></span>{% if p.lineup and p.lineup.flag == 'incomplete' %} <span class="tag warn">{{ icon('warn','ic15') }}<span>incomplete</span></span>{% elif p.lineup and p.lineup.flag == 'waiting' %} <span class="tag">{{ icon('clock','ic15') }}<span>waiting to settle</span></span>{% endif %}{% endmacro %}
-{% set oicon = {'imported':'ok','failed':'error','ignored':'minus','pending':'clock'} %}
+{% set oicon = {'imported':'ok','failed':'error','ignored':'minus','removed':'minus','pending':'clock'} %}
 <div class="head">
 <a class="back" href="/grabs">{{ icon('back','ic18') }}<span>Back to grabs</span></a>
 <h1>{{g.media_title}}</h1>
@@ -33,7 +33,7 @@
 {% if probes %}<section class="card sum" aria-labelledby="sum-h"><h2 id="sum-h">Check summary</h2>
 {% for p in probes %}<div class="sum-row {{ 'muted' if p.status!='done' }}">
 <div class="who"><a href="#check-{{p.label}}">{{p.label}} check</a> {{ status(p) }}{% if p.rerun_requested %} <span class="tag">{{ icon('clock','ic15') }}<span>queued to run again</span></span>{% elif p.can_rerun %}
-<form method="post" action="/grabs/{{g.id}}/recheck" class="sum-rerun" data-confirm="{{ rerun_confirm }}"><button type="submit" class="small">{{ icon('reset','ic15') }}<span>Run again</span></button></form>{% endif %}</div>
+<form method="post" action="/grabs/{{g.id}}/recheck" class="sum-rerun" data-confirm="{{ rerun_confirm }}"><button type="submit" class="small iconbtn" aria-label="Run the {{p.label}} check again" title="Run again: search your indexers now and replace this check's results. Use it if the check looks wrong, for example most indexers failed.">{{ icon('reset','ic15') }}</button></form>{% endif %}</div>
 <p>{{ verdict(p) }}{% if p.lineup and p.lineup.flag %} <span class="note small">{{ flagnote(p) }}</span>{% endif %}{% if p.own_empty %} <span class="note small">Note: {{g.indexer}} returned nothing at this check.</span>{% endif %}</p></div>{% endfor %}
 </section>{% endif %}
 {% for p in probes %}
@@ -43,9 +43,7 @@
 {% if p.lineup and p.lineup.flag %}<div class="callout {{ 'warn' if p.lineup.flag == 'incomplete' }}" role="note">{{ icon('warn' if p.lineup.flag == 'incomplete' else 'info') }}<p>{{ flagnote(p) }}{% if p.lineup.flag == 'incomplete' and not demo and not g.excluded %} If it matters, you can <a href="#exclude">exclude this grab from statistics</a>.{% endif %}</p></div>{% endif %}
 {% if p.rerun_at %}<p class="note small">Ran again on {{ p.rerun_at|local }} {{ tz_abbrev() }}. These results replaced the earlier ones, and show what was on offer at that later time.</p>{% endif %}
 {% if p.rerun_error %}<div class="callout warn" role="note">{{ icon('warn') }}<p>Running this check again did not work: {{ p.rerun_error }}. The earlier results are unchanged.</p></div>{% endif %}
-{% if p.rerun_requested %}<div class="callout" role="status">{{ icon('clock') }}<p>This check is queued to run again. Reload the page in a moment.</p></div>
-{% elif p.can_rerun %}<form method="post" action="/grabs/{{g.id}}/recheck" data-confirm="{{ rerun_confirm }}"><button type="submit">{{ icon('reset','ic18') }}<span>Run check again</span></button></form>
-<p class="note small">Use this if the check looks wrong, for example most indexers failed. It searches your indexers now and replaces these results. What is on offer now can differ from what was on offer at the original time.</p>{% endif %}
+{% if p.rerun_requested %}<div class="callout" role="status">{{ icon('clock') }}<p>This check is queued to run again. Reload the page in a moment.</p></div>{% endif %}
 {% if p.status=='error' %}<p class="note">{{p.error}}</p>
 {% elif not p.cands %}<p class="note">{{ 'No results returned.' if p.status=='done' else 'Not run yet (due ' ~ (p.due_at|local) ~ ' ' ~ tz_abbrev() ~ ').' }}</p>
 {% else %}
@@ -53,7 +51,7 @@
 <div class="scroll"><table class="cards">
 <thead><tr><th class="l" style="width:18%">Indexer</th><th class="l">Release</th><th class="l" style="width:14%">Quality</th><th style="width:8%">Score</th><th class="l" style="width:22%">Rejections</th></tr></thead>
 <tbody>{% for c in p.cands %}<tr class="{{ 'dim' if not c.eligible }} {{ 'is-top' if c.is_top }} {{ 'more' if c.more }}"{% if c.more %} hidden{% endif %}>
-<td class="name {{ 'top' if c.is_top }}">{{c.indexer}}{% if c.is_top %} <span class="tag pri">Top</span>{% if c.is_decisive %} <span class="trophy" title="Decisive" aria-label="Decisive">{{ icon('trophy','ic15') }}</span>{% endif %}{% elif c.why %}<br><span class="tag line wrapok nc">Not counted: {{c.why}}</span>{% endif %}</td>
+<td class="name {{ 'top' if c.is_top }}">{{c.indexer}}{% if c.is_top %} <span class="tag pri">Top</span>{% if c.is_decisive %} <span class="trophy" title="Decisive" aria-label="Decisive">{{ icon('trophy','ic12') }}</span>{% endif %}{% elif c.why %}<br><span class="tag line wrapok nc">Not counted: {{c.why}}</span>{% endif %}</td>
 <td class="wrap"><span class="lbl">Release</span>{{c.title}}</td><td class="l"><span class="lbl">Quality</span>{{c.quality}}</td><td><span class="lbl">Score</span>{{ ('+' ~ c.cf_score) if c.cf_score is not none and c.cf_score > 0 else c.cf_score }}</td>
 <td class="wrap plain l"><span class="lbl">Rejections</span>{{ c.rejections|join('; ') or 'none' }}</td></tr>{% endfor %}</tbody>
 </table></div>

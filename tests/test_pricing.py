@@ -54,19 +54,21 @@ with TestClient(main.app, follow_redirects=False) as cl:
     check("Cost per decisive" not in page and "i-infinity\"/>" not in page.split("</svg>", 1)[-1], "off: no cost column and no lifetime mark on the Indexers page")
     red_before = analysis.redundancy(90)
     s = cl.get("/settings").text
-    check('id="sec-experimental"' in s and "Pricing" in s and 'name="paid_0"' in s, "Settings has an Experimental section with a row per indexer")
+    check('id="sec-pricing"' in s and 'data-tab="pricing">Pricing</a>' in s and 'name="paid_0"' in s, "0.8.1: Settings has its own Pricing section with a row per indexer")
+    exp = s.split('id="sec-experimental"')[1].split("</section>")[0]
+    check("paid_0" not in exp and "pricing_on" not in exp and "Check limits" in exp, "0.8.1: pricing is no longer under Experimental; check limits still are")
 
     # ---- entering prices (still off)
     rows = {r["name"]: r["i"] for r in main._ix_rows()}
     form = {f"name_{i}": n for n, i in rows.items()}
     bad = {**form, f"paid_{rows['Paid']}": "24", f"months_{rows['Paid']}": ""}
     r = post(cl, "/settings/pricing", **bad)
-    check(r.status_code == 400 and "How many months" in r.text and 'data-start="experimental"' in r.text and prefs.get("Paid") is None,
+    check(r.status_code == 400 and "How many months" in r.text and 'data-start="pricing"' in r.text and prefs.get("Paid") is None,
           "a price without months is refused on the Experimental tab, nothing saved")
     check('value="24"' in r.text, "what was typed is kept after the error")
     r = post(cl, "/settings/pricing", **{**form, f"paid_{rows['Paid']}": "36,00", f"months_{rows['Paid']}": "18", f"ends_{rows['Paid']}": "2099-01-01",
                                           f"paid_{rows['Life']}": "150", f"months_{rows['Life']}": "12", f"life_{rows['Life']}": "1", "currency": "€"})
-    check(r.status_code == 303 and r.headers["location"].endswith("#experimental"), "prices save and return to the Experimental tab")
+    check(r.status_code == 303 and r.headers["location"].endswith("#pricing"), "prices save and return to the Pricing tab")
     p = prefs.get("Paid"); l = prefs.get("Life")
     check(p["paid"] == 36.0 and p["months"] == 18.0 and p["ends"] == "2099-01-01" and not p["lifetime"], "total paid, months and end date are stored (36,00 read as 36.00)")
     check(l["lifetime"] == 1 and l["months"] is None, "lifetime is stored, without months")

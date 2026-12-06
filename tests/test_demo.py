@@ -81,6 +81,7 @@ try:
         check(c.get(path).status_code == 200, f"GET {path} works without logging in")
     home = c.get("/").text
     check("Sample data only" in home and 'data-demo' in home, "every page carries the demo banner")
+    check("Some features are hidden in the demo" in home, "0.8.1: the banner says some features are hidden")
     check('href="/export"' not in home and 'action="/logout"' not in home and "/wizard" not in home, "no Export, Log out or setup-guide links")
     check("Lighthouse NZB" in home and "Drop candidate" in home and "Keep" in home, "the sample data shows both Keep and Drop candidate verdicts")
     for path in ("/login", "/setup", "/wizard", "/wizard/stack", "/export"):

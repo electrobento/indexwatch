@@ -84,7 +84,7 @@ def build_all(days=90, source="all", instance="all", with_names=False):
     for g in analysis.select_grabs(days, source, instance):
         gkey = release_key(g["release_title"], salt)
         hrs = ""
-        if g["outcome_at"] and g["outcome"] != "pending":
+        if g["outcome_at"] and g["outcome"] not in ("pending", "removed"):   # removed: only when it was noticed
             hrs = round((store.parse(g["outcome_at"]) - store.parse(g["grabbed_at"])).total_seconds() / 3600, 1)
         probes = {p["label"]: p for p in db.rows("SELECT * FROM probes WHERE grab_id=? AND status='done'", (g["id"],))}
         results = {}
@@ -192,8 +192,9 @@ CONCEPTS
 
 grabs.csv columns
 grab_id; app (radarr|sonarr); instance; kind (single|pack); grabbed_at_utc; indexer (the one grabbed from); quality;
-grabbed_cf_score; size_gib (1 decimal); outcome (imported|failed|ignored|pending; pending also covers downloads
-blocked by "not an upgrade"); hours_to_outcome; counts_in_dashboard_checks (1 if the grab counts toward the
+grabbed_cf_score; size_gib (1 decimal); outcome (imported|failed|ignored|removed|pending; removed = taken out of
+the queue by hand, without blocklisting; pending also covers downloads blocked by "not an upgrade"); hours_to_outcome
+(empty for removed and pending); counts_in_dashboard_checks (1 if the grab counts toward the
 decisive / top-ranked / redundancy numbers; 0 for failed downloads and packs. To reproduce the dashboard, use only
 rows with 1).
 Then two groups of 8 columns, prefixed early_ and final_:

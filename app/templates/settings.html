@@ -14,6 +14,7 @@
 {% endif %}<a href="#sec-rejections" data-tab="rejections">Rejections to ignore</a>
 <a href="#sec-webhooks" data-tab="webhooks">Webhooks</a>
 <a href="#sec-token" data-tab="token">Webhook token</a>
+<a href="#sec-pricing" data-tab="pricing">Pricing</a>
 <a href="#sec-experimental" data-tab="experimental">Experimental</a>
 <a href="#sec-defaults" data-tab="defaults">Restore defaults</a>
 <span class="sep-line" role="separator"></span>
@@ -177,12 +178,10 @@
   <form method="post" action="/settings/token"><button type="submit" class="drop">Yes, create a new token</button></form></div>
 </details></section>
 
-<section class="card form-card tabpanel" id="sec-experimental" data-tab="experimental" aria-labelledby="h-exp">
+<section class="card form-card tabpanel" id="sec-pricing" data-tab="pricing" aria-labelledby="h-pricing">
 <form method="post" action="/settings/pricing">
 <div class="form-sec">
-  <div class="actions"><h2 id="h-exp">Experimental</h2><span class="tag adv">Experimental</span></div>
-  <p class="note">Features that are still being tried out. They may change in a later version.</p>
-  <h3>Pricing</h3>
+  <h2 id="h-pricing">Pricing</h2>
   <div class="row">
   <label class="chkline"><input type="checkbox" name="pricing_on" value="1" {{ 'checked' if pricing_on }}><span>Show what each indexer costs per decisive grab</span></label>
   <p class="note">Adds a Cost column to the Indexers page: what you paid, spread over the months it covers, for the selected window, divided by that indexer's decisive grabs. Indexers marked Lifetime get an &infin; next to their name, and the Redundancy page always keeps them (they still cover grabs, but are never suggested for dropping). When this is off, none of it shows anywhere. Turning it off keeps what you entered below.</p>
@@ -205,9 +204,13 @@
   {% else %}<p class="note">No indexers yet. They appear here once Radarr or Sonarr has been read.</p>{% endif %}
 </div>
 <div class="savebar"><span class="note small">Saving applies the changes immediately.</span><button type="submit" class="primary">Save changes</button></div>
-</form>
+</form></section>
+
+<section class="card form-card tabpanel" id="sec-experimental" data-tab="experimental" aria-labelledby="h-exp">
 <form method="post" action="/settings/limits">
 <div class="form-sec">
+  <div class="actions"><h2 id="h-exp">Experimental</h2><span class="tag adv">Experimental</span></div>
+  <p class="note">Features that are still being tried out. They may change in a later version.</p>
   <h3 id="h-limits">Check limits</h3>
   <p class="note">Every check is one search that Radarr or Sonarr sends to all of its active indexers, so each check uses one API call on each of them. If an indexer allows only so many searches a day, set a limit here. When a check would take an indexer over its limit for the last 24 hours, that check is skipped (it is not run later), and the grab page says why. Leave a box empty for no limit. Searches Radarr and Sonarr make on their own are not counted here, so leave them some room.</p>
   {% if ix_rows %}<div class="scroll"><table class="cards ixform">

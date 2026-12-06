@@ -36,7 +36,7 @@ DEMO = os.environ.get("DEMO_MODE", "").strip().lower() in ("1", "true", "yes", "
 VERSION = (os.environ.get("INDEXWATCH_VERSION", "") or "dev").strip().lstrip("v")
 # The release this source is (or is about to become). Bump it together with the CHANGELOG heading at every release
 # (tests/test_version.py checks that the two match). Only shown on builds without a tag, as "0.7.0 (dev build)".
-RELEASE = "0.8.0"
+RELEASE = "0.8.1"
 
 def display_version():
     """What the footer shows: the tag of a published image, or the source's release number marked as a dev build."""

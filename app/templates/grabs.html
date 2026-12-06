@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block body %}
-{% set oicon = {'imported':'ok','failed':'error','ignored':'minus','pending':'clock'} %}
+{% set oicon = {'imported':'ok','failed':'error','ignored':'minus','removed':'minus','pending':'clock'} %}
 {% set sicon = {'done':'check','pending':'clock','error':'warn'} %}
 {% macro sorth(key, label, cls='l') %}{% set on = f.sort == key %}{% set nd = ('asc' if f.dir == 'desc' else 'desc') if on else ('desc' if key in ('when','score') else 'asc') %}
 <th class="{{cls}}"{% if on %} aria-sort="{{ 'descending' if f.dir == 'desc' else 'ascending' }}"{% endif %}><a class="sortlink{{ ' on' if on }}" href="{{ url(sort=key, dir=nd) }}" title="Sort by {{label|lower}}">{{label}}{% if on %}<span class="arrow" aria-hidden="true">{{ '↓' if f.dir == 'desc' else '↑' }}</span>{% endif %}</a></th>{% endmacro %}

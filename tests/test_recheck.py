@@ -68,7 +68,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
 
     # ---- run again
     page = cl.get(f"/grabs/{gid}").text
-    check(page.count("Run check again</span>") == 1, "one button: on the final check only")
+    check(page.count('aria-label="Run the 24h check again"') == 1 and "check again" not in page.replace('aria-label="Run the 24h check again"', ''), "one button: on the final check only")
     c.names, c.after = ["A", "B"], []
     c.broken = True
     r = cl.post(f"/grabs/{gid}/recheck")
@@ -87,7 +87,7 @@ with TestClient(main.app, follow_redirects=False) as cl:
     check(probe(early)["status"] == "skipped", "the early check is untouched")
     db.run("UPDATE grabs SET outcome='failed' WHERE id=?", (gid,))
     cl.post(f"/grabs/{gid}/recheck")
-    check(not probe(final)["rerun_requested"] and "Run check again</span>" not in cl.get(f"/grabs/{gid}").text, "no rerun for a failed download")
+    check(not probe(final)["rerun_requested"] and '/recheck"' not in cl.get(f"/grabs/{gid}").text, "no rerun for a failed download")
 
 print(f"{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

@@ -16,7 +16,7 @@ document.documentElement.setAttribute('data-theme',t);})();
 </head><body{% if bare %} class="bare"{% endif %}{% if demo %} data-demo{% endif %}>
 {% include "_icons.html" %}
 {% set path = request.url.path %}
-{% if demo %}<div class="demo-banner" id="demo-banner" role="note"><p><strong>Demo.</strong> Sample data only. Nothing here is real, and saving is turned off. <a href="https://github.com/electrobento/indexwatch">Get IndexWatch on GitHub</a></p></div>{% endif %}
+{% if demo %}<div class="demo-banner" id="demo-banner" role="note"><p><strong>Demo.</strong> Sample data only. Nothing here is real, and saving is turned off. Some features are hidden in the demo, such as Export, Sync and the buttons that change data. <a href="https://github.com/electrobento/indexwatch">Get IndexWatch on GitHub</a></p></div>{% endif %}
 {% set up = update_notice() if not bare else none %}
 {% if not bare %}
 <header class="topbar"><div class="bar">
