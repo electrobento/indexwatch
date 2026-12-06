@@ -8,16 +8,14 @@ IndexWatch watches your Radarr and Sonarr. After every grab it asks them to sear
 
 ![The Indexers page: one row per indexer with grabs, import rate, decisive counts and a Keep / Drop candidate verdict](docs/screenshots/indexers.png)
 
-> [!WARNING]
-> **IndexWatch is for your home network only. Do not expose it to the public internet.**
-> It has one shared password, no HTTPS and no two-factor sign-in, it stores your Radarr/Sonarr API keys, and a stranger who can reach the login page can lock you out by guessing wrong. Do not port-forward it. To reach it away from home, connect to your network with a VPN (WireGuard, Tailscale or similar). Details are in [Security and privacy](docs/security-and-backups.md).
-
 ## What it tells you
 
 - **Decisive:** this indexer was the *only* one offering the top-ranked release. Zero over many grabs suggests it is redundant.
+- **Fast or unique:** each grab is checked twice, early (5 minutes) and final (24 hours). An indexer that is decisive at the early check but not at the final one was fast, not unique: the others caught up. The verdicts use the final check.
 - **Joint redundancy:** two indexers that always offer the same release each look unnecessary alone, but dropping both loses it. Tick the ones you are thinking of cancelling and see what you would have lost.
 - **Import and failure rates** per indexer, and a plain-language **Keep / Drop candidate** verdict.
 - **Every grab, searchable:** what was offered by whom, and why anything was rejected.
+- **Cost per decisive grab** (optional, Settings, Pricing): enter what each indexer costs, including lifetime deals, and see what each decisive grab costs you.
 - **Anonymised export** for asking an AI or a friend for a second opinion. Nothing that says what you download is included.
 
 It defers to Radarr/Sonarr entirely. IndexWatch applies no size, quality or language rules of its own, so anything they rejected for a real reason is ignored.
@@ -31,6 +29,9 @@ It defers to Radarr/Sonarr entirely. IndexWatch applies no size, quality or lang
 | ![First-start setup guide](docs/screenshots/setup-guide.png) | ![Settings in dark mode](docs/screenshots/settings-dark.png) |
 | **Setup guide.** Walks you through the first start. | **Settings, dark mode.** Follows your system theme. |
 
+![A grab's page: the check summary, then every indexer's best release at each check, with the decisive one marked](docs/screenshots/grab.png)
+**Grab page.** What each indexer offered at each check, and which one was decisive.
+
 <p align="center"><img src="docs/screenshots/phone.png" alt="The Indexers page on a phone" width="320"></p>
 
 ## How the checks work
@@ -41,7 +42,7 @@ After a grab, at your check times (5 minutes and 24 hours by default), IndexWatc
 
 Why search again instead of reading it from Radarr/Sonarr? Their history only records the release they grabbed, not what the other indexers offered at that moment, and a grab often comes from an RSS feed that never asks every indexer.
 
-**API limits:** each check is roughly one search per indexer, so each check time multiplies the number of API hits. If your indexers have daily limits, you can leave the early check empty and search only once per grab (Settings, Checks). Checks that haven't run yet are skipped for a download that has failed, since a failed grab earns no credit.
+**API limits:** each check is roughly one search per indexer, so each check time multiplies the number of API hits. If your indexers have daily limits, you can leave the early check empty and search only once per grab (Settings, Checks), and set a daily check limit for each indexer (Settings, Experimental, Check limits): a check that would take an indexer over its limit is skipped. Checks that haven't run yet are skipped for a download that has failed, since a failed grab earns no credit.
 
 ## How is this different from Prowlarr and NZBHydra2 stats?
 
@@ -61,6 +62,7 @@ IndexWatch asks that question about each grab. After a grab it searches again an
 - **Optional: priorities, cheapest first.** Radarr/Sonarr use an indexer's priority only as a tiebreaker (1 is highest, 50 lowest, 25 default). If your cheapest indexer has the best priority, the Grabs and Import rate columns show what each indexer delivers when it is not the cheaper choice. IndexWatch works without it, and the check-based columns do not depend on it.
 - **Optional: quality profiles and custom formats.** IndexWatch ranks the releases an indexer offered the way Radarr/Sonarr do (quality first, then custom format score), so its verdicts are only as meaningful as your profiles. If yours aren't set up yet, the [TRaSH Guides](https://trash-guides.info/) explain quality profiles, custom formats and scoring for Radarr and Sonarr.
 - A machine that runs Docker, on the same network as Radarr/Sonarr.
+- **A home network.** IndexWatch is meant for your own network only, so don't expose it to the internet or port-forward it. It has one shared password, no HTTPS and no two-factor sign-in, and it stores your Radarr/Sonarr API keys. To use it away from home, connect to your network with a VPN (WireGuard, Tailscale or similar). See [Security and privacy](docs/security-and-backups.md).
 
 ## Quick start
 
@@ -69,7 +71,7 @@ Save this as `docker-compose.yml` (or paste it into a Portainer stack's web edit
 ```yaml
 services:
   indexwatch:
-    image: ghcr.io/electrobento/indexwatch:latest   # or pin a version, for example :0.1.0
+    image: ghcr.io/electrobento/indexwatch:latest   # or pin a version, for example :0.8.1
     container_name: indexwatch
     restart: unless-stopped
     ports:
@@ -96,7 +98,7 @@ Open `http://your-docker-host:8088`. A short **setup guide** takes it from there
 
 If Radarr/Sonarr can't be reached by name, use the host's IP (`http://192.168.x.x:7878`) or join their Docker network (the commented `networks` lines above).
 
-**Images:** `latest` follows the newest release; `0.1.0` and `0.1` are pinned. Images are built for `amd64` and `arm64`.
+**Images:** `latest` follows the newest release. To stay on one version instead, use its number, for example `:0.8.1` (or `:0.8` for the newest 0.8.x). Images are built for `amd64` and `arm64`.
 
 **Build it yourself:** clone this repository and run `docker compose -f docker-compose.build.yml up -d --build`.
 
@@ -115,7 +117,6 @@ If Radarr/Sonarr can't be reached by name, use the host's IP (`http://192.168.x.
 - **[Using IndexWatch](docs/guide.md):** first start and login, the Indexers page and its verdicts, Instances, the Grabs and grab pages, Joint redundancy, exporting data.
 - **[Settings](docs/settings.md):** every setting and its default, including Pricing.
 - **[Security, privacy, backups and upgrading](docs/security-and-backups.md).**
-- **[Running a public demo](docs/DEMO.md)** with `DEMO_MODE=1`.
 - **[Changelog](CHANGELOG.md)** and **[Contributing](CONTRIBUTING.md)** (how to run the tests).
 
 ## About this project
