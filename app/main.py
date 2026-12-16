@@ -606,27 +606,69 @@ def _filters(days, source, instance):
 # The Indexers and Redundancy pages share their window, app and instance filters, remembered per browser in a cookie:
 # what you picked last stays picked as you move around. Values in the address always win (and become the remembered ones).
 VIEW_COOKIE = "iw_view"
-WINDOWS = (7, 30, 90, 180, 365)       # the choices in the window menus
+ALL_TIME = 3650                              # "All time" in the window menus (and the export page): ten years
+WINDOWS = (7, 30, 90, 180, 365, ALL_TIME)    # the choices in the window menus
+VIEW_DEFAULT = "view_default"                # Settings key: the filters saved with "Save as default" ("days|source|instance")
+
+def _parse_view(value):
+    """'days|source|instance' -> dict with the parts that are valid (a window that is not on the menus is dropped)."""
+    try:
+        d, s, i = (value or "").split("|", 2)
+        out = {"days": int(d), "source": s, "instance": urllib.parse.unquote(i)}
+    except ValueError:
+        return {}
+    if out["days"] not in WINDOWS:
+        out.pop("days")
+    return out
+
+def _view_value(f):
+    return f"{f['days']}|{f['source']}|{urllib.parse.quote(f['instance'], safe='')}"
+
+def view_default():
+    """The default Apps/Client/Window of the Indexers and Redundancy pages: the saved one, otherwise 90 days, all apps and clients."""
+    d = _parse_view(settings.get(VIEW_DEFAULT, ""))
+    return _filters(d.get("days", 90), d.get("source", "all"), (d.get("instance") or "all")[:200])
 
 def _view(request, days, source, instance):
     """(filters, changed): the filters to use, and whether the address set any of them (so the cookie gets updated)."""
-    saved = {}
-    try:
-        d, s, i = request.cookies.get(VIEW_COOKIE, "").split("|", 2)
-        saved = {"days": int(d), "source": s, "instance": urllib.parse.unquote(i)}
-    except ValueError:
-        pass
-    if saved.get("days") not in WINDOWS:
-        saved.pop("days", None)
+    saved, dflt = _parse_view(request.cookies.get(VIEW_COOKIE, "")), view_default()
     changed = days is not None or source is not None or instance is not None
-    f = _filters(days if days is not None else saved.get("days", 90), source if source is not None else saved.get("source", "all"),
-                 (instance if instance is not None else saved.get("instance", "all"))[:200] or "all")
+    f = _filters(days if days is not None else saved.get("days", dflt["days"]), source if source is not None else saved.get("source", dflt["source"]),
+                 (instance if instance is not None else saved.get("instance", dflt["instance"]))[:200] or "all")
     return f, changed
+
+def _view_ctx(f, page, extra=()):
+    """What the Save as default / Reset icons need: whether the filters differ from the default, and the address of the default."""
+    d = view_default()
+    q = [("days", d["days"]), ("source", d["source"]), ("instance", d["instance"])] + list(extra)
+    return {"vdef": d, "at_default": all(f[k] == d[k] for k in ("days", "source", "instance")),
+            "reset_url": page + "?" + urllib.parse.urlencode(q), "here": page}
+
+def window_label(days):
+    return "all time" if days >= ALL_TIME else f"last {days} days"
+
+T.env.globals["window_label"] = window_label
+T.env.globals["WINDOWS"] = WINDOWS
+
+@app.post("/view/default")
+async def view_default_save(request: Request):
+    """Save as default: the Apps/Client/Window shown on the Indexers and Redundancy pages are the new defaults."""
+    f = await _form(request)
+    try:
+        days = int(f.get("days", ""))
+    except ValueError:
+        days = 0
+    if days in WINDOWS:
+        v = _filters(days, f.get("source", "all"), (f.get("instance") or "all")[:200])
+        settings.put(VIEW_DEFAULT, _view_value(v))
+        log.info("default filters saved: %s", window_label(v["days"]))
+    back = f.get("back", "")
+    back = back if isinstance(back, str) and back.split("?")[0] in ("/", "/indexers", "/redundancy") else "/indexers"
+    return RedirectResponse(back, status_code=303)
 
 def _remember_view(request, response, f):
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
-    value = f"{f['days']}|{f['source']}|{urllib.parse.quote(f['instance'], safe='')}"
-    response.set_cookie(VIEW_COOKIE, value, max_age=365 * 86400, httponly=True, samesite="lax", secure=secure)
+    response.set_cookie(VIEW_COOKIE, _view_value(f), max_age=365 * 86400, httponly=True, samesite="lax", secure=secure)
     return response
 
 @app.get("/export")
@@ -662,7 +704,8 @@ def redundancy_page(request: Request, days: int | None = None, source: str | Non
         q = [("days", f["days"]), ("source", f["source"]), ("instance", f["instance"])] + [("drop", d) for d in drop] + [("page", n)]
         return "/redundancy?" + urllib.parse.urlencode(q) + "#affected"
     resp = T.TemplateResponse(request, "redundancy.html", {**f, "names": store.client_names(), "r": r, "page": page, "pages": pages,
-                                                           "rows": rows, "per": per, "purl": purl})
+                                                           "rows": rows, "per": per, "purl": purl,
+                                                           **_view_ctx(f, "/redundancy", [("drop", d) for d in drop])})
     return _remember_view(request, resp, f) if changed else resp
 
 @app.get("/api/redundancy.json")
@@ -698,11 +741,13 @@ def index(request: Request, days: int | None = None, source: str | None = None, 
         i["hidden"] = bool((act.get(i["indexer"]) or {}).get("hidden"))
         i["confirmed"] = bool((act.get(i["indexer"]) or {}).get("confirmed"))
     pricing = prefs.pricing_on()
+    cost_days = days
     if pricing:
         stored = prefs.all_prefs()
+        cost_days = _cost_days(days, source, instance)
         for i in report["indexers"]:
             p = stored.get(i["indexer"])
-            i["cost"] = prefs.cost(p, days, i.get("decisive_final", 0))
+            i["cost"] = prefs.cost(p, cost_days, i.get("decisive_final", 0))
             i["lifetime"] = bool(p and p.get("lifetime"))
     show_all = show == "inactive"
     n_hidden = sum(1 for i in report["indexers"] if i["hidden"])
@@ -714,8 +759,19 @@ def index(request: Request, days: int | None = None, source: str | None = None, 
                                                       "source": source, "instance": instance, "names": names,
                                                       "n_instances": len(settings.instances()) if cfg.DEMO else len(CLIENTS),
                                                       "hints": [] if cfg.DEMO else indexers.open_hints(), "flash": flash,
-                                                      "pricing": pricing, "money": prefs.money, "currency": prefs.currency()})
+                                                      "pricing": pricing, "money": prefs.money, "currency": prefs.currency(),
+                                                      "cost_days": cost_days, **_view_ctx(f, "/indexers")})
     return _remember_view(request, resp, f) if changed else resp
+
+def _cost_days(days, source, instance):
+    """The days the cost column spreads a subscription over. "All time" would mean ten years of fees, so it uses the time
+    since the first grab in view instead (at least one day)."""
+    if days < ALL_TIME:
+        return days
+    first = min((g["grabbed_at"] for g in analysis.select_grabs(days, source, instance)), default=None)
+    if not first:
+        return 1
+    return max(1, -(-int((store.now() - store.parse(first)).total_seconds()) // 86400))
 
 # ---- merging indexers (the owner decides; nothing merges on its own)
 # Step 1 picks the two names; step 2 shows what will move and asks for the confirmation. A link with both names filled in
@@ -783,7 +839,8 @@ GRAB_SORTS = {"when": "g.grabbed_at", "title": "g.media_title COLLATE NOCASE", "
               "score": "g.cf_score", "outcome": "g.outcome"}
 GRAB_OUTCOMES = ("imported", "failed", "pending", "ignored", "removed")
 GRAB_COUNTED = {"": "All grabs", "counted": "Counted in statistics", "excluded": "Excluded from statistics"}
-GRAB_FLAGS = {"": "Any", "incomplete": "Flagged incomplete", "reviewed": "Incomplete, reviewed", "waiting": "Waiting to settle"}
+GRAB_FLAGS = {"": "Any", "scheduled": "Check still to run", "incomplete": "Flagged incomplete", "reviewed": "Incomplete, reviewed",
+              "waiting": "Waiting to settle"}
 GRAB_PAGE_SIZES = (50, 100, 250)
 
 def _local_day_utc(day, plus=0):
@@ -801,7 +858,7 @@ def grabs(request: Request):
     outcome = qp.get("outcome", "all") if qp.get("outcome") in GRAB_OUTCOMES else "all"
     indexer, inst = (qp.get("indexer") or "")[:200], (qp.get("instance") or "")[:100]
     counted = qp.get("counted", "") if qp.get("counted") in ("counted", "excluded") else ""
-    flag = qp.get("checks", "") if qp.get("checks") in ("incomplete", "reviewed", "waiting") else ""
+    flag = qp.get("checks", "") if qp.get("checks") in GRAB_FLAGS else ""
     d_from = qp.get("from", "") if _local_day_utc(qp.get("from", "")) else ""
     d_to = qp.get("to", "") if _local_day_utc(qp.get("to", "")) else ""
     sort = qp.get("sort") if qp.get("sort") in GRAB_SORTS else "when"
@@ -843,7 +900,8 @@ def grabs(request: Request):
         args += [like, like, like]
     if outcome != "all": where.append("g.outcome=?"); args.append(outcome)
     if counted: where.append("g.excluded=?"); args.append(1 if counted == "excluded" else 0)
-    if flag: where.append("g.id IN (SELECT value FROM json_each(?))"); args.append(json.dumps(lineup.grab_ids(flag)))
+    if flag == "scheduled": where.append("g.id IN (SELECT grab_id FROM probes WHERE status IN ('scheduled','running'))")
+    elif flag: where.append("g.id IN (SELECT value FROM json_each(?))"); args.append(json.dumps(lineup.grab_ids(flag)))
     if indexer: where.append("g.indexer=?"); args.append(indexer)
     if inst: where.append("g.instance=?"); args.append(inst)
     if d_from: where.append("g.grabbed_at>=?"); args.append(_local_day_utc(d_from))
@@ -876,7 +934,7 @@ def grabs(request: Request):
             "decisive_final": f"was the only indexer offering the top-ranked release at the {final} check",
             "top_final": f"offered the top-ranked release at the {final} check, alone or tied with others",
             "seen_final": f"returned at least one usable release at the {final} check"}
-    bits = ([f"last {s_days} days"] if s_days else []) + ({"radarr": ["Radarr only"], "sonarr": ["Sonarr only"]}.get(s_src, [])) + ([f"client {s_client}"] if s_client else [])
+    bits = ([window_label(s_days)] if s_days else []) + ({"radarr": ["Radarr only"], "sonarr": ["Sonarr only"]}.get(s_src, [])) + ([f"client {s_client}"] if s_client else [])
     scope_note = ((f"Grabs where {s_by} {what[s_credit]}" if s_credit else "Grabs") + (f" ({', '.join(bits)})" if bits else "")) if (s_credit or bits) else ""
 
     def url(**over):   # this view's address with some parameters changed; defaults and blanks are left out
@@ -884,13 +942,71 @@ def grabs(request: Request):
         keep = {k: v for k, v in d.items() if v not in ("", None) and not (k == "outcome" and v == "all") and not (k == "sort" and v == "when")
                 and not (k == "dir" and v == "desc") and not (k == "per" and v == 50) and not (k == "page" and v == 1)}
         return "/grabs" + ("?" + urllib.parse.urlencode(keep) if keep else "")
-    return T.TemplateResponse(request, "grabs.html", {"url": url,
+    here = _view_query(url().partition("?")[2])
+    return T.TemplateResponse(request, "grabs.html", {"url": url, "views": grab_views(), "here_query": here,
         "grabs": rows, "f": f, "total": total, "page": page, "pages": pages, "filtered": filtered, "scope_note": scope_note,
         "first": (page - 1) * per + 1 if total else 0, "last": min(page * per, total), "sizes": GRAB_PAGE_SIZES,
         "indexers": [r["indexer"] for r in db.rows("SELECT DISTINCT indexer FROM grabs WHERE indexer IS NOT NULL AND indexer<>'' ORDER BY indexer COLLATE NOCASE")],
         "instances": sorted(((i, names.get(i, i)) for i in all_inst), key=lambda x: x[1].lower()), "outcomes": GRAB_OUTCOMES,
         "counted_opts": GRAB_COUNTED, "flag_opts": GRAB_FLAGS, "n_flagged_counted": _flagged_counted(),
         "flash": {"1": "Grabs with an incomplete check are now excluded from statistics."}.get(qp.get("excluded_flagged", ""))})
+
+# ---- saved views on the Grabs page (issue #25): a name and the filters of the address, nothing else
+GRAB_VIEWS = "grab_views"      # Settings key: JSON list of {"id", "name", "q"}
+VIEW_KEYS = ("q", "outcome", "counted", "checks", "indexer", "instance", "from", "to", "sort", "dir", "per", "credit", "by", "days", "source", "client")
+MAX_VIEWS, VIEW_NAME_LEN = 25, 60
+
+def _view_query(qs):
+    """A Grabs address query reduced to its filters (no page number), in a fixed order so two equal views compare equal."""
+    got = dict(urllib.parse.parse_qsl(qs or "", keep_blank_values=False))
+    return urllib.parse.urlencode([(k, got[k][:200]) for k in VIEW_KEYS if got.get(k)])
+
+def grab_views():
+    try:
+        v = json.loads(settings.get(GRAB_VIEWS, "") or "[]")
+    except ValueError:
+        return []
+    return [x for x in v if isinstance(x, dict) and isinstance(x.get("id"), int) and x.get("name")] if isinstance(v, list) else []
+
+def _put_views(v):
+    settings.put(GRAB_VIEWS, json.dumps(v))
+
+def _view_name(f):
+    return " ".join((f.get("name") or "").split())[:VIEW_NAME_LEN]
+
+def _views_back(u):
+    return u if isinstance(u, str) and (u == "/grabs" or u.startswith("/grabs?")) else "/grabs"
+
+@app.post("/grabs/views")
+async def grab_view_save(request: Request):
+    """Save the filters on screen under a name. Saving under a name that exists replaces that view's filters."""
+    f = await _form(request)
+    name, q = _view_name(f), _view_query(f.get("query", ""))
+    views = grab_views()
+    if name:
+        same = next((x for x in views if x["name"].lower() == name.lower()), None)
+        if same:
+            same.update(name=name, q=q)
+        elif len(views) < MAX_VIEWS:
+            views.append({"id": max((x["id"] for x in views), default=0) + 1, "name": name, "q": q})
+        _put_views(views)
+    return RedirectResponse("/grabs" + ("?" + q if q else ""), status_code=303)
+
+@app.post("/grabs/views/{vid}/rename")
+async def grab_view_rename(request: Request, vid: int):
+    f = await _form(request)
+    name, views = _view_name(f), grab_views()
+    v = next((x for x in views if x["id"] == vid), None)
+    if v and name and not any(x["name"].lower() == name.lower() and x["id"] != vid for x in views):
+        v["name"] = name
+        _put_views(views)
+    return RedirectResponse(_views_back(f.get("back")), status_code=303)
+
+@app.post("/grabs/views/{vid}/delete")
+async def grab_view_delete(request: Request, vid: int):
+    f = await _form(request)
+    _put_views([x for x in grab_views() if x["id"] != vid])
+    return RedirectResponse(_views_back(f.get("back")), status_code=303)
 
 def _flagged_counted():
     """Grabs with an incomplete check that are still counted: what "Exclude flagged checks" would exclude."""

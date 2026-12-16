@@ -61,6 +61,13 @@ SHOWS = ["Tidewater Court", "Ashgrove Mysteries", "Night Shift Diaries", "Kestre
 QUALITIES = (("WEBDL-2160p", 20, "2160p.WEB-DL.DDP5.1.H265", (14, 38)), ("WEBDL-1080p", 15, "1080p.WEB-DL.DDP5.1.H264", (2, 11)),
              ("HDTV-720p", 10, "720p.HDTV.x264", (1, 4)))
 GB = 1_000_000_000
+# (indexer, total paid, months it covers, lifetime, ends soon): the Cost column, a Lifetime indexer and an "ends in 18 days" note
+PRICES = (("Lighthouse NZB", 20, 12, 0, False), ("Copperfield Index", 15, 6, 0, False), ("Nightjar Usenet", 60, None, 1, False),
+          ("Harborline", 12, 12, 0, True), ("Quillmark", 10, 3, 0, False), ("Saltmarsh Index", 24, 12, 0, False))
+# saved views on the Grabs page (the query in the order main.VIEW_KEYS keeps)
+VIEWS = [{"id": 1, "name": "Failed downloads", "q": "outcome=failed"},
+         {"id": 2, "name": "Checks still to run", "q": "checks=scheduled"},
+         {"id": 3, "name": "Lighthouse NZB imports", "q": "outcome=imported&indexer=Lighthouse+NZB"}]
 
 def _ts(t):
     return store.iso(t)
@@ -72,13 +79,20 @@ def seed():
     with db._lock:
         c = db._conn
         try:
-            for t in ("candidates", "probes", "grabs", "instances", "settings"):
+            for t in ("candidates", "probes", "grabs", "instances", "settings", "indexer_prefs"):
                 c.execute(f"DELETE FROM {t}")
             c.execute("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (MARKER, "1"))
             put = lambda k, v: c.execute("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, str(v)))
             for key, (_var, default) in cfg.SETTING_ENV.items():
                 put(key, default)                       # defaults only: the environment is never read in demo mode
             put("env_imported", "1"); put("tz_chosen", "1"); put("webhook_token", secrets.token_urlsafe(16))
+            # pricing is on in the demo, so the Cost column and the Pricing tab show what they do (all prices invented)
+            put("pricing_on", "1"); put("currency", "$")
+            ends = (now.astimezone(store.TZ) + timedelta(days=18)).date().isoformat()
+            for name, paid, months, lifetime, end in PRICES:
+                c.execute("INSERT INTO indexer_prefs(name,paid,months,lifetime,ends) VALUES(?,?,?,?,?)",
+                          (name, paid, months, lifetime, ends if end else None))
+            put("grab_views", json.dumps(VIEWS))
             for slot, app, name in INSTANCES:
                 c.execute("INSERT INTO instances(slot,app,name,url,api_key,enabled,removed) VALUES(?,?,?,?,?,1,0)",
                           (slot, app, name, f"http://{slot}.example.invalid:7878", "demo-not-a-real-key"))
@@ -175,6 +189,33 @@ def seed():
                 add_probe(gid, "24h", t + timedelta(hours=24), cands_for("Tidewater.Court.S02E07", ix, INDEXERS[1] if k == 2 else None, True, 4 * GB))
             add_grab(60 * 20, "sonarr2", "Ashgrove Mysteries S01 Season Pack", "Ashgrove.Mysteries.S01.1080p.BluRay-HAVEN", INDEXERS[2],
                      "Bluray-1080p", 40 * GB, 25, "imported", kind="pack")
+
+            # Older history, from 76 days to about 14 months back, so the longer windows and "All time" tell their own story:
+            # Harborline used to win a lot more often than it does now. A few grabs were removed from the queue by hand,
+            # and two are excluded from the statistics.
+            old = [INDEXERS[3]] * 5 + [INDEXERS[0]] * 4 + [INDEXERS[1]] * 3 + [INDEXERS[2]] * 2 + [INDEXERS[4], INDEXERS[5]]
+            n_old = 140
+            for i in range(n_old):
+                slot = rnd.choice([s for s, _a, _n in INSTANCES])
+                film = slot.startswith("radarr")
+                title = rnd.choice(FILMS) + f" ({rnd.randint(2008, 2025)})" if film else \
+                    rnd.choice(SHOWS) + " S0%dE%02d" % (rnd.randint(1, 4), rnd.randint(1, 12))
+                ix = rnd.choice(old)
+                q = rnd.choice(QUALITIES)
+                size = int(rnd.uniform(*q[3]) * GB)
+                base = title.replace(" ", ".").replace("(", "").replace(")", "").replace("'", "")
+                outcome = rnd.choices(["imported", "failed", "removed"], [84, 11, 5])[0]
+                mins = 60 * 24 * 76 + i * (60 * 24 * 350) // n_old
+                gid, t = add_grab(mins, slot, title, base + "." + q[2] + "-GRP", ix, q[0], size, rnd.choice([0, 10, 15, 25, 35, 40]), outcome)
+                win, tie = ix, (rnd.choice(INDEXERS) if rnd.random() < .3 else None)
+                if ix in (INDEXERS[4], INDEXERS[5]):
+                    win, tie = INDEXERS[3], ix       # the Drop candidates only ever tie
+                elif tie in (ix, INDEXERS[4], INDEXERS[5]):
+                    tie = None
+                add_probe(gid, "5m", t + timedelta(minutes=5), cands_for(base, win, tie, size=size))
+                add_probe(gid, "24h", t + timedelta(hours=24), cands_for(base, win, tie, size=size))
+                if i in (20, 90):
+                    c.execute("UPDATE grabs SET excluded=1 WHERE id=?", (gid,))
             c.commit()
         except Exception:
             c.rollback()

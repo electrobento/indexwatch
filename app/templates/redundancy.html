@@ -5,7 +5,7 @@
 but dropping both loses it. Tick the indexers you are thinking of <b>dropping</b> to see what that would have cost, using each grab's {{r.final_label}} check.
 "Lost" means no remaining indexer would have offered the best-ranked release (quality first, then custom format score).</p>
 </div>
-<form class="filters" method="get" aria-label="Filters">
+<form class="filters{{ ' has-acts' if not at_default }}" method="get" aria-label="Filters">
   <label>Apps
   <select name="source" onchange="this.form.submit()">
     {% for v,l in (('all','Radarr + Sonarr'),('radarr','Radarr only'),('sonarr','Sonarr only')) %}<option value="{{v}}" {{'selected' if v==source}}>{{l}}</option>{% endfor %}
@@ -17,10 +17,12 @@ but dropping both loses it. Tick the indexers you are thinking of <b>dropping</b
   </select></label>
   <label>Window
   <select name="days" onchange="this.form.submit()">
-    {% for d in (7,30,90,180,365) %}<option value="{{d}}" {{'selected' if d==days}}>last {{d}} days</option>{% endfor %}
+    {% for d in WINDOWS %}<option value="{{d}}" {{'selected' if d==days}}>{{ window_label(d) }}</option>{% endfor %}
   </select></label>
+  {% include "_viewacts.html" %}
   <noscript><button>Apply</button></noscript>
 </form>
+{% include "_viewsave.html" %}
 {% if not r.n %}
 <p class="note">No grabs have a finished {{r.final_label}} check yet. Once some do, this page fills in.</p>
 {% else %}

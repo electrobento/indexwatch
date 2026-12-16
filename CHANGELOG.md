@@ -2,6 +2,17 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.3] - 2026-12-16
+
+### Added
+- **Save as default and Reset on the Indexers and Redundancy pages.** When the Apps, Client or Window filters differ from your default, two small icons appear next to them: **Save as default** makes the current filters the ones both pages open with (in every browser), and **Reset** goes back to the default. Hover or tap an icon to see what it does. Until you save one, the default is 90 days, all apps and all clients, as before. On the Redundancy page Reset keeps the indexers you ticked. ([#26](https://github.com/electrobento/indexwatch/issues/26))
+- **Saved views on the Grabs page.** A small bookmark icon next to the page title opens your saved views. Save the filters on screen under a name, pick a view to apply it, and rename or delete views from the same menu. A view stores the search, filters and sort order, not the page number. The icon only shows once you have saved a view or have filters to save. ([#25](https://github.com/electrobento/indexwatch/issues/25))
+- **"Check still to run" filter.** Filters, **Checks** on the Grabs page can list the grabs that still have a check waiting to run. ([#25](https://github.com/electrobento/indexwatch/issues/25))
+- **All time** at the end of the Window menu on the Indexers and Redundancy pages, like on the Export page. With pricing on, the Cost column then spreads the price over the time since the first grab in view, not over ten years.
+
+### Changed
+- **Richer demo.** Pricing is on, with an invented price for each indexer (one Lifetime, one ending soon), so the Cost column and the Pricing tab show what they do. The sample history now goes back about 14 months, so the longer windows and All time tell a different story from the last 90 days. A few grabs were removed from the queue by hand, two are excluded from the statistics, and the Grabs page has three saved views.
+
 ## [0.8.2] - 2026-12-06
 
 ### Added

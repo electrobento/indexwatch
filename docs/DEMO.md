@@ -8,7 +8,7 @@ IndexWatch has a **demo mode** for showing the interface to people without insta
 
 Set `DEMO_MODE=1` and IndexWatch:
 
-- builds its own **sample data** at start (invented indexers, titles and numbers; dates are always recent) and rebuilds it every 12 hours (`DEMO_RESET_HOURS`);
+- builds its own **sample data** at start (invented indexers, titles, prices and numbers, about 14 months of history; dates are always recent) and rebuilds it every 12 hours (`DEMO_RESET_HOURS`). Pricing is on, and the Grabs page has a few saved views;
 - needs **no login** and is **read-only**: every request except a plain page view is refused, so nothing can be saved, added, connected or deleted;
 - closes the webhooks, setup guide, login and CSV export;
 - never makes a connection to a Radarr or Sonarr (no clients, no background jobs, the connection test is off);

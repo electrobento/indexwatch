@@ -141,6 +141,9 @@ input[aria-invalid=true]{border-color:var(--error)}
 .filters select{font-size:14px;color:var(--on-s)}
 .filters label.chkline{grid-column:1/-1;flex-direction:row;align-items:center;gap:12px;min-height:44px;font-size:14px;line-height:20px;font-weight:500;letter-spacing:0;color:var(--on-s)}
 .filters noscript button{grid-column:1/-1}
+.filters.has-acts{grid-template-columns:repeat(3,minmax(0,1fr)) auto}
+.view-acts{display:flex;gap:8px;align-self:end}
+.view-acts .btn,.view-acts button{padding:0}
 .gform{display:flex;flex-direction:column;gap:12px;margin-bottom:24px}
 .gsearch{display:flex;gap:12px;align-items:flex-end}
 .gsearch label{flex:1;display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:16px;font-weight:500;letter-spacing:.2px;color:var(--on-s-var)}
@@ -372,7 +375,7 @@ details.how>.body{padding:4px 16px 16px;border-top:1px solid var(--line);padding
   nav.main{order:3;width:100%;border-top:1px solid var(--line);padding-top:4px;gap:0;flex-wrap:nowrap;justify-content:space-between}
   nav.main a{padding:0 5px;font-size:12px;letter-spacing:0;flex:1 1 auto;justify-content:center}
   .topbar .bar{gap:0 8px}
-  .filters{grid-template-columns:1fr}
+  .filters,.filters.has-acts{grid-template-columns:1fr}
   .gfields{grid-template-columns:repeat(2,minmax(0,1fr))}
   .gfields label,.gfields .actions{grid-column:auto}
   .gfields .actions{grid-column:1/-1}
@@ -464,3 +467,21 @@ td.name .lifetime{display:inline-flex;vertical-align:-2px;margin-left:4px;color:
 table.ixform input.num{width:7em}
 table.ixform td .err{display:flex;margin-top:4px;text-align:left}
 td .cost-note{display:block;font-family:"Commissioner",system-ui,sans-serif;font-size:12px;line-height:16px;white-space:nowrap;color:var(--on-s-var)}
+
+/* saved views on the Grabs page: one icon that opens a small menu */
+.vmenu{position:relative}
+.vmenu>summary{padding:0;min-width:44px;border:1px solid var(--line);border-radius:6px;background:var(--s-lowest);gap:4px}
+.vmenu>summary .ic,.vren>summary .ic{transform:none!important}
+.vmenu>summary .count{font-size:12px;color:var(--on-s-var);margin-right:8px}
+.vpop{position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:min(360px,90vw);padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--s-lowest);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.vpop h2{font-size:14px;line-height:20px;margin:0}
+.vlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.vlist li{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vlist li>a{flex:1;min-width:0;overflow-wrap:anywhere}
+.vlist a[aria-current]{font-weight:600}
+.vlist form{margin:0}
+.vren>summary{padding:0;min-height:32px;width:32px;justify-content:center;border:1px solid var(--line);border-radius:6px;background:var(--s-lowest)}
+.vren[open]{flex-basis:100%;order:3}
+.vform{display:flex;gap:8px;margin-top:6px}
+.vform input{flex:1;min-width:0}
+.head-row>.vmenu{margin-left:auto}

@@ -8,9 +8,22 @@
 <span class="pos">Page {{page}} of {{pages}}</span>
 {% if page < pages %}<a class="btn" href="{{ url(page=page+1) }}" rel="next">Next</a><a class="btn" href="{{ url(page=pages) }}" aria-label="Last page">Last</a>{% else %}<span class="btn off" aria-hidden="true">Next</span><span class="btn off" aria-hidden="true">Last</span>{% endif %}
 </nav>{% endif %}{% endmacro %}
+<div class="head-row">
 <div class="head">
 <h1>Grabs</h1>
 <p class="note small">Times are shown in {{ tz_abbrev() }}. {% if total %}Showing {{first}}&ndash;{{last}} of {{total}} grab{{ '' if total==1 else 's' }}{% if filtered %} matching your filters{% endif %}.{% else %}{{ 'No grabs match.' if filtered else 'No grabs recorded yet.' }}{% endif %}</p>
+</div>
+{% set new_view = here_query and not (views|selectattr('q', 'equalto', here_query)|list) %}
+{% if views or (new_view and not demo) %}<details class="vmenu">
+<summary aria-label="Saved views" title="Saved views">{{ icon('bookmark','ic18') }}{% if views %}<span class="count">{{ views|length }}</span>{% endif %}</summary>
+<div class="vpop">
+{% if views %}<h2>Saved views</h2>
+<ul class="vlist">{% for v in views %}<li><a href="/grabs{{ '?' ~ v.q if v.q }}"{% if v.q == here_query %} aria-current="true"{% endif %}>{{ v.name }}</a>
+{% if not demo %}<details class="vren"><summary aria-label="Rename {{ v.name }}" data-tip="Rename">{{ icon('pencil','ic15') }}</summary>
+<form method="post" action="/grabs/views/{{ v.id }}/rename" class="vform"><input type="text" name="name" value="{{ v.name }}" maxlength="60" required aria-label="New name for {{ v.name }}"><input type="hidden" name="back" value="{{ url() }}"><button type="submit" class="small">Rename</button></form></details>
+<form method="post" action="/grabs/views/{{ v.id }}/delete" data-confirm="Delete the saved view &ldquo;{{ v.name }}&rdquo;? No grabs are affected."><input type="hidden" name="back" value="{{ url() }}"><button type="submit" class="small iconbtn" aria-label="Delete {{ v.name }}" data-tip="Delete">{{ icon('trash','ic15') }}</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if new_view and not demo %}<form method="post" action="/grabs/views" class="vform" aria-label="Save these filters"><input type="hidden" name="query" value="{{ here_query }}"><input type="text" name="name" maxlength="60" required placeholder="Name for these filters" aria-label="Name for these filters"><button type="submit" class="small">Save</button></form>{% endif %}
+</div></details>{% endif %}
 </div>
 {% if scope_note %}<div class="callout scope" role="note">{{ icon('info') }}<p>{{ scope_note }}. <a href="{{ url(credit='', by='', days='', source='', client='') }}">Show all grabs</a>{% if f.credit %}<br><span class="note small">The Indexer column shows where each grab actually came from, which can be a different indexer.</span>{% endif %}</p></div>{% endif %}
 {% if flash %}<div class="callout ok" role="status">{{ icon('ok') }}<p><strong>{{ flash }}</strong></p></div>{% endif %}

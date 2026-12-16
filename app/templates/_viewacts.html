@@ -1,0 +1,6 @@
+{#- Save as default / Reset icons for the shared Apps, Client and Window filters (Indexers and Redundancy). They show only
+    while the filters differ from the default. The save form sits outside the filter form, which reloads on every change. -#}
+{% if not at_default %}<div class="view-acts">
+{% if not demo %}<button type="submit" form="view-save" class="iconbtn" aria-label="Save these filters as the default" data-tip="Save as default: Indexers and Redundancy open with these filters from now on">{{ icon('save','ic18') }}</button>{% endif %}
+<a class="btn iconbtn" href="{{ reset_url }}" aria-label="Reset the filters to the default" data-tip="Reset filters to the default: {{ 'Radarr only' if vdef.source=='radarr' else ('Sonarr only' if vdef.source=='sonarr' else 'Radarr + Sonarr') }}, {{ 'all clients' if vdef.instance=='all' else vdef.instance }}, {{ window_label(vdef.days) }}">{{ icon('reset','ic18') }}</a>
+</div>{% endif %}

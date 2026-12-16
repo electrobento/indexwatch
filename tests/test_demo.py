@@ -70,6 +70,16 @@ empty = db.row("SELECT count(*) n FROM probes p JOIN grabs g ON g.id=p.grab_id W
 check(empty == 0, "0.8.2: in the sample data the indexer that supplied a grab never returns nothing (no 'returned nothing' notes)")
 flips = db.rows("SELECT p.id FROM probes p JOIN candidates c ON c.probe_id=p.id WHERE p.label='24h' AND c.quality='Remux-2160p'")
 check(len(flips) > 0, "0.8.2: some grabs are won by another indexer at the final check, with a better release")
+check(db.row("SELECT v FROM settings WHERE k='pricing_on'")["v"] == "1" and db.row("SELECT count(*) n FROM indexer_prefs")["n"] == len(demo.PRICES),
+      "pricing is on in the demo, with an invented price for every indexer")
+check(db.row("SELECT count(*) n FROM indexer_prefs WHERE lifetime=1")["n"] == 1 and db.row("SELECT count(*) n FROM indexer_prefs WHERE ends IS NOT NULL")["n"] == 1,
+      "...one of them Lifetime and one ending soon")
+check(not set(drops) & {r["name"] for r in db.rows("SELECT name FROM indexer_prefs WHERE lifetime=1")}, "...and no Drop candidate is Lifetime")
+old = db.row("SELECT count(*) n FROM grabs WHERE grabbed_at < ?", (demo.store.iso(demo.store.now() - demo.timedelta(days=365)),))["n"]
+check(old > 0 and len(analysis.select_grabs(3650)) > len(analysis.select_grabs(365)) > len(analysis.select_grabs(90)), f"the history goes back over a year, so the longer windows differ ({old} grabs older than 365 days)")
+check(db.row("SELECT count(*) n FROM grabs WHERE outcome='removed'")["n"] > 0 and db.row("SELECT count(*) n FROM grabs WHERE excluded=1")["n"] == 2,
+      "some grabs were removed from the queue, and two are excluded from the statistics")
+check(len(json.loads(db.row("SELECT v FROM settings WHERE k='grab_views'")["v"])) == 3, "the Grabs page has three saved views")
 db._conn.close()
 
 # ---------- outside connections are impossible (defence in depth)
@@ -108,7 +118,12 @@ try:
           "demo: no Updates section on the Settings page, no update banner")
     check("Merge" not in c.get("/").text.replace("Merge requests", "") and "Merged names" not in c.get("/").text, "demo: no merge note or merged-names list on the Indexers page")
     check(c.get("/indexers/merge?old=x", follow_redirects=False).status_code == 303 and c.get("/indexers/merge?old=x", follow_redirects=False).headers["location"] == "/", "demo: the merge page is closed")
-    snap = lambda: (c.get("/api/report.json").text, c.get("/settings").text, c.get("/instances").text)
+    t = c.get("/grabs").text
+    check('class="vmenu"' in t and "Failed downloads" in t and 'action="/grabs/views' not in t, "demo: the saved views are listed, without Save, Rename or Delete")
+    t = c.get("/indexers?days=30").text
+    check('class="view-acts"' in t and 'form="view-save"' not in t and 'action="/view/default"' not in t, "demo: Reset filters shows, Save as default does not")
+    check("Cost per decisive" in c.get("/").text and ">all time</option>" in c.get("/").text, "demo: the Cost column and the All time window show")
+    snap = lambda: (c.get("/api/report.json").text, c.get("/settings").text, c.get("/instances").text, c.get("/grabs").text)
     s0 = snap()
     posts = [("/settings", {"tz": "Europe/Paris", "section": "display"}), ("/settings/defaults", {}), ("/settings/token", {}),
              ("/instances/add", {"app": "radarr", "name": "x", "url": "http://10.0.0.1:7878", "api_key": "k"}),
@@ -118,7 +133,9 @@ try:
              ("/indexers/merge", {"old": "a", "to": "b", "confirm": "1"}), ("/indexers/hint/dismiss", {"id": "1"}), ("/indexers/alias/forget", {"old": "a"}),
              ("/settings/pricing", {"pricing_on": "1", "name_0": "Harborline", "paid_0": "10", "months_0": "12"}),
              ("/settings/limits", {"name_0": "Harborline", "limit_0": "1"}), ("/grabs/exclude-flagged", {}), ("/grabs/1/recheck", {}), ("/grabs/1/recheck", {"label": "5m"}), ("/grabs/1/review", {"label": "24h", "reviewed": "1"}),
-             ("/indexers/confirm-removal", {"name": "Harborline"}), ("/indexers/undo-removal", {"name": "Harborline"}), ("/instances/sync", {})]
+             ("/indexers/confirm-removal", {"name": "Harborline"}), ("/indexers/undo-removal", {"name": "Harborline"}), ("/instances/sync", {}),
+             ("/view/default", {"days": "30", "source": "all", "instance": "all"}), ("/grabs/views", {"name": "x", "query": "q=x"}),
+             ("/grabs/views/1/rename", {"name": "x"}), ("/grabs/views/1/delete", {})]
     check("Sync all" not in c.get("/instances").text and "Sync now" not in c.get("/instances").text and "Confirm removal" not in c.get("/?show=inactive").text,
           "demo: no Sync or Confirm removal buttons")
     for path, data in posts:

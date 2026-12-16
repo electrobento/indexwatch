@@ -175,3 +175,12 @@
     a.parentNode.hidden = true;
   });
 })();
+
+/* Grabs page: the saved views menu closes on a click outside it or on Escape */
+(function () {
+  function closeAll(except) {
+    [].forEach.call(document.querySelectorAll('details.vmenu[open]'), function (d) { if (d !== except) d.open = false; });
+  }
+  document.addEventListener('click', function (e) { closeAll(e.target.closest && e.target.closest('details.vmenu')); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(null); });
+})();
